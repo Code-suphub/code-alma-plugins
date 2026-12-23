@@ -484,6 +484,45 @@ export async function activate(context: PluginContext): Promise<PluginActivation
 
     const trunc = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
+    const providerWindowsDetail = () => {
+        const onlyProviders = activeProviders();
+        const onlyWindows = activeWindows();
+        const map = new Map<string, { provider: string; worstPct: number | null; wins: Map<string, { name: string; pct: number }>; balance?: string }>();
+        for (const row of quotas) {
+            if (onlyProviders.length && !onlyProviders.includes(row.provider)) continue;
+            const pw = providerWindows[row.provider];
+            let entry = map.get(row.provider);
+            if (!entry) {
+                entry = { provider: row.provider, worstPct: null, wins: new Map() };
+                map.set(row.provider, entry);
+            }
+            if (row.balance) entry.balance = row.balance;
+            for (const w of row.windows ?? []) {
+                if (typeof w.remaining !== 'number') continue;
+                if (onlyWindows.length && !onlyWindows.includes(w.name)) continue;
+                if (pw && pw.length && !pw.includes(w.name)) continue;
+                const prev = entry.wins.get(w.name);
+                if (!prev || (w.remaining as number) < prev.pct) {
+                    entry.wins.set(w.name, { name: w.name, pct: w.remaining as number });
+                }
+            }
+        }
+        const arr = [...map.values()]
+            .map((e) => {
+                const wins = [...e.wins.values()];
+                const worst = wins.length ? wins.reduce((a, b) => (b.pct < a.pct ? b : a)) : null;
+                return { provider: e.provider, balance: e.balance, wins, worstPct: worst ? worst.pct : null };
+            })
+            .filter((x) => x.wins.length || x.balance);
+        arr.sort((a, b) => {
+            if (a.worstPct === null && b.worstPct === null) return a.provider.localeCompare(b.provider);
+            if (a.worstPct === null) return 1;
+            if (b.worstPct === null) return -1;
+            return a.worstPct - b.worstPct;
+        });
+        return arr;
+    };
+
     const quotaTooltip = (): string => {
         const L = layoutNow();
         if (quotaError) return trunc(`Magpie 额度: 获取失败（${quotaError}）`, 120);
@@ -494,20 +533,24 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             if (onlyProviders.length && !onlyProviders.includes(row.provider)) continue;
             if (row.error) errs.push(`⚠ ${row.provider}: ${trunc(String(row.error), 44)}`);
         }
+        const padEndW = (str: string, n: number) => str + ' '.repeat(Math.max(0, n - dispWidth(str)));
         if (L === 'v1' || L === 'v4') {
             const lines: string[] = [];
             lines.push('Magpie 额度 · 剩余最低优先');
             lines.push(SEP);
-            if (!summaries.length) lines.push('（当前筛选下没有可显示的窗口）');
-            const w = Math.max(4, ...summaries.map((sm) => sm.provider.length));
-            for (const sm of summaries) {
-                if (sm.remaining === null) {
-                    lines.push(`💰 ${padR(sm.provider, w)} ${sm.balance ?? ''}`);
+            const det = providerWindowsDetail();
+            if (!det.length) lines.push('（当前筛选下没有可显示的窗口）');
+            const w = Math.max(4, ...det.map((d) => d.provider.length));
+            for (const d of det) {
+                if (!d.wins.length || d.worstPct === null) {
+                    lines.push(`💰 ${padEndW(d.provider, w)} ${d.balance ?? ''}`.trimEnd());
                     continue;
                 }
-                const pct = Math.round(sm.remaining);
-                const disp = sm.windowDisplay ? ` · ${trunc(sm.windowDisplay, 18)}` : '';
-                lines.push(`${dot(sm.remaining)} ${padR(sm.provider, w)} ${padR(pct + '%', 4)}${disp}`);
+                lines.push(`${dot(d.worstPct)} ${padEndW(d.provider, w)} ${padR(Math.round(d.worstPct) + '%', 4)}`.trimEnd());
+                const ww = Math.max(...d.wins.map((x) => dispWidth(x.name)));
+                for (const win of d.wins) {
+                    lines.push(`   ${padEndW(win.name, ww)}  ${padR(Math.round(win.pct) + '%', 4)}`.trimEnd());
+                }
             }
             if (errs.length) {
                 lines.push(SEP);
@@ -515,21 +558,24 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             }
             lines.push(SEP);
             lines.push('点击看明细 / 选择显示范围');
-            return fitLines(lines);
+            return fitLines(lines, 34);
         }
         if (L === 'v2') {
             const lines: string[] = [];
             lines.push('Magpie 额度');
-            if (!summaries.length) lines.push('（当前筛选下没有可显示的窗口）');
-            const w = Math.max(4, ...summaries.map((sm) => Math.min(13, sm.provider.length)));
-            for (const sm of summaries) {
-                if (sm.remaining === null) {
-                    lines.push(`${padR(trunc(sm.provider, w), w)} 💰 ${sm.balance ?? ''}`);
+            const det = providerWindowsDetail();
+            if (!det.length) lines.push('（当前筛选下没有可显示的窗口）');
+            const w = Math.max(4, ...det.map((d) => Math.min(13, d.provider.length)));
+            for (const d of det) {
+                if (!d.wins.length || d.worstPct === null) {
+                    lines.push(`${padR(trunc(d.provider, w), w)} 💰 ${d.balance ?? ''}`);
                     continue;
                 }
-                const pct = Math.round(sm.remaining);
-                const disp = sm.windowDisplay ? `  ${trunc(sm.windowDisplay, 16)}` : '';
-                lines.push(`${padR(trunc(sm.provider, w), w)} ${bar(sm.remaining, 8)} ${padR(pct + '%', 4)}${disp}`);
+                lines.push(`${padR(trunc(d.provider, w), w)} ${bar(d.worstPct, 8)} ${padR(Math.round(d.worstPct) + '%', 4)}`);
+                const ww = Math.max(...d.wins.map((x) => dispWidth(x.name)));
+                for (const win of d.wins) {
+                    lines.push(`   ${padEndW(win.name, ww)} ${bar(win.pct, 6)} ${padR(Math.round(win.pct) + '%', 4)}`);
+                }
             }
             lines.push(...errs);
             lines.push('点击看明细 / 选择显示范围');
