@@ -911,66 +911,41 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     };
     const cycleLayoutCmd = commands.register('magpieStatus.cycleLayout', cycleLayout);
 
-    const togglePickList = async (
+    const pickList = async (
         kind: 'provider' | 'window',
         title: string,
         getSel: () => string[],
         setSel: (v: string[]) => Promise<void>
-    ) => {
-        for (;;) {
-            const L = layoutNow();
-            const sel = getSel();
-            const isAll = sel.length === 0;
-            const current = isAll ? '全部' : sel.join(', ');
-            const pctOf = (n: string): number | null => {
-                if (kind === 'provider') {
-                    const sm = summaries.find((x) => x.provider === n);
-                    return sm ? sm.remaining : null;
-                }
-                return windowMinRemaining(n);
-            };
-            const itemsList: any[] = [];
-            if (L === 'v1') {
-                itemsList.push({ label: '✔ 完成', description: `当前: ${current}`, value: '__done__' });
-                itemsList.push({ label: `${isAll ? '✓ ' : '　'}全部（不筛选）`, description: isAll ? '当前' : '', value: '__all__' });
-                for (const n of namesForPick) {
-                    const on = sel.includes(n);
-                    itemsList.push({ label: `${on ? '✓ ' : '　'}${n}`, description: on ? '当前已选' : '', value: n });
-                }
-            } else if (L === 'v2' || L === 'v4') {
-                itemsList.push({ label: '✔ 完成', description: `${sel.length} 项 · 当前: ${current}`, value: '__done__' });
-                itemsList.push({ label: `${isAll ? '✓ ' : '　'}全部（不筛选）`, description: isAll ? '当前' : '', value: '__all__' });
-                for (const n of namesForPick) {
-                    const on = sel.includes(n);
-                    const pct = pctOf(n);
-                    const bal = kind === 'provider' ? summaries.find((x) => x.provider === n)?.balance : undefined;
-                    itemsList.push({
-                        label: `${on ? '✓ ' : '　'}${n}`,
-                        description: pct === null ? (bal ? `💰 ${bal}` : '') : `${bar(pct, 8)} ${Math.round(pct)}%`,
-                        value: n,
-                    });
-                }
-            } else {
-                itemsList.push({ label: '✔ 完成', description: current, value: '__done__' });
-                itemsList.push({ label: isAll ? '✓ 全部' : '· 全部', value: '__all__' });
-                for (const n of namesForPick) {
-                    itemsList.push({ label: `${sel.includes(n) ? '✓' : '·'} ${n}`, value: n });
-                }
+    ): Promise<boolean> => {
+        const pctOf = (n: string): number | null => {
+            if (kind === 'provider') {
+                const sm = summaries.find((x) => x.provider === n);
+                return sm ? sm.remaining : null;
             }
-
-            const raw: any = await ui.showQuickPick(itemsList, {
-                title: L === 'v3' ? `${title}（${sel.length ? `${sel.length} 项` : '全部'}）` : `${title}（点一下切换，Esc 结束）`,
-                placeholder: `当前: ${current}`,
-            });
-            const picked = Array.isArray(raw) ? raw[0] : raw;
-            if (picked === undefined || picked === null || picked === '__done__') break;
-            let next: string[];
-            if (picked === '__all__') next = [];
-            else next = sel.includes(picked) ? sel.filter((x) => x !== picked) : [...sel, picked];
-            await setSel(next);
-            summaries = summarize(quotas);
-            refreshItems();
-        }
+            return windowMinRemaining(n);
+        };
+        const itemsList: any[] = namesForPick.map((n) => {
+            const pct = pctOf(n);
+            const bal = kind === 'provider' ? summaries.find((x) => x.provider === n)?.balance : undefined;
+            return {
+                label: n,
+                description: pct === null ? (bal ? `💰 ${bal}` : undefined) : `${bar(pct, 8)} ${Math.round(pct)}%`,
+                value: n,
+            };
+        });
+        const sel = getSel();
+        const raw: any = await ui.showQuickPick(itemsList, {
+            title: `${title}（可多选；不勾选 = 全部）`,
+            placeholder: sel.length ? `当前: ${sel.join(', ')}` : '当前: 全部',
+            canSelectMany: true,
+        });
+        if (raw === undefined) return false;
+        let arr: string[] = (Array.isArray(raw) ? raw : [raw]).filter((x: any) => typeof x === 'string' && x);
+        if (arr.length >= namesForPick.length) arr = [];
+        await setSel(arr);
+        summaries = summarize(quotas);
+        refreshItems();
+        return true;
     };
 
     const runPickProviders = async () => {
@@ -980,7 +955,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             ui.showNotification('没有拿到 provider 列表', { type: 'warning' });
             return;
         }
-        await togglePickList(
+        const okP = await pickList(
             'provider',
             '选择要显示的 Provider',
             () => selectedProviders,
@@ -989,6 +964,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                 await storage.local.set('selectedProviders', selectedProviders);
             }
         );
+        if (!okP) return;
         ui.showNotification(
             selectedProviders.length ? `已选 provider: ${selectedProviders.join(', ')}` : 'Provider: 显示全部',
             { type: 'success' }
@@ -1002,7 +978,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             ui.showNotification('没有拿到窗口列表', { type: 'warning' });
             return;
         }
-        await togglePickList(
+        const okW = await pickList(
             'window',
             '选择要显示的额度窗口',
             () => selectedWindows,
@@ -1011,6 +987,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                 await storage.local.set('selectedWindows', selectedWindows);
             }
         );
+        if (!okW) return;
         ui.showNotification(
             selectedWindows.length ? `已选窗口: ${selectedWindows.join(', ')}` : '窗口: 显示全部',
             { type: 'success' }
