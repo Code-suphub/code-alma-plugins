@@ -347,9 +347,9 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         if (!cur) return 'TPS: 还没有数据（发一条消息或正在生成时更新）';
         const head = cur.live ? '实时 TPS（估算）' : '上一轮 TPS';
         const dlines = (cur.detail ?? '').split('\n').filter(Boolean);
-        if (L === 'v1' || L === 'v4') return fitLines([head, SEP, `${cur.tps.toFixed(1)} tok/s`, ...dlines]);
-        if (L === 'v2') return [head, `${cur.tps.toFixed(1)} tok/s`, ...dlines.map((l) => `  ${l}`)].join('\n');
-        return `${head}: ${cur.tps.toFixed(1)} tok/s${dlines.length ? `\n${dlines.join(' · ')}` : ''}`;
+        if (L === 'v1' || L === 'v4') return fitLines([head, SEP, `${cur.tps.toFixed(1)} t/s`, ...dlines]);
+        if (L === 'v2') return [head, `${cur.tps.toFixed(1)} t/s`, ...dlines.map((l) => `  ${l}`)].join('\n');
+        return `${head}: ${cur.tps.toFixed(1)} t/s${dlines.length ? `\n${dlines.join(' · ')}` : ''}`;
     };
 
     const permTooltip = (): string => {
@@ -577,7 +577,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     const refreshItems = () => {
         // tps
         const cur = currentTps();
-        applyItem(items.tps, cur && cur.tps > 0 ? `${Math.round(cur.tps)} tps` : '— tps', tpsTooltip());
+        applyItem(items.tps, cur && cur.tps > 0 ? `TPS: ${cur.tps.toFixed(1)} t/s` : 'TPS: —', tpsTooltip());
 
         // quota
         let quotaText = '额度 —';
