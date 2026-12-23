@@ -1030,10 +1030,10 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         const selWinTxt = selectedWindows.join(', ') || '全部';
         const curLabel = LAYOUTS.find((l) => l.id === L)?.label ?? 'v1 分区卡片';
         const itemsList: any[] = [
-            { label: '⚙ Provider', description: selProvTxt, value: '__pickProviders__' },
-            { label: '⚙ 额度窗口', description: selWinTxt, value: '__pickWindows__' },
+            { label: `⚙ Provider · ${selProvTxt}`, description: '点击选择（多选）', value: '__pickProviders__' },
+            { label: `⚙ 额度窗口 · ${selWinTxt}`, description: '点击选择（多选）', value: '__pickWindows__' },
             { label: '⟳ 刷新额度', value: '__refresh__' },
-            { label: '🎨 布局', description: curLabel, value: '__cycleLayout__' },
+            { label: `🎨 布局 · ${curLabel}`, description: '点击切换', value: '__cycleLayout__' },
         ];
         const picked = await ui.showQuickPick(itemsList, {
             title: 'Magpie 额度 · 设置',
