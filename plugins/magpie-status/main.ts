@@ -344,8 +344,8 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     const tpsTooltip = (): string => {
         const L = layoutNow();
         const cur = currentTps();
-        if (!cur) return '⚡ TPS: 还没有数据（发一条消息或正在生成时更新）';
-        const head = cur.live ? '⚡ 实时 TPS（估算）' : '⚡ 上一轮 TPS';
+        if (!cur) return 'TPS: 还没有数据（发一条消息或正在生成时更新）';
+        const head = cur.live ? '实时 TPS（估算）' : '上一轮 TPS';
         const dlines = (cur.detail ?? '').split('\n').filter(Boolean);
         if (L === 'v1' || L === 'v4') return fitLines([head, SEP, `${cur.tps.toFixed(1)} tok/s`, ...dlines]);
         if (L === 'v2') return [head, `${cur.tps.toFixed(1)} tok/s`, ...dlines.map((l) => `  ${l}`)].join('\n');
@@ -577,7 +577,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     const refreshItems = () => {
         // tps
         const cur = currentTps();
-        applyItem(items.tps, cur ? cur.live ? `⚡ ${cur.tps > 0 ? Math.round(cur.tps) : '…'} tps…` : `⚡ ${Math.round(cur.tps)} tps` : '⚡ — tps', tpsTooltip());
+        applyItem(items.tps, cur && cur.tps > 0 ? `${Math.round(cur.tps)} tps` : '— tps', tpsTooltip());
 
         // quota
         let quotaText = '额度 —';
@@ -1031,7 +1031,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             tpsByThread.set(tid, {
                 tps: shown,
                 detail: stalled
-                    ? `生成中 · 已输出 ≈${fmtInt(tok)} tok · 等待输出…`
+                    ? `生成中 · 已输出 ≈${fmtInt(tok)} tok · 等待输出`
                     : `生成中 · 已输出 ≈${fmtInt(tok)} tok（按流式文本实时估算）`,
                 live: true,
             });
@@ -1519,7 +1519,7 @@ const PANEL_HTML = `<!doctype html>
   var state = null;
   var TAB_IDS = ['quota', 'display', 'permission', 'usage'];
   var SHOW_KEYS = [
-    { key: 'showTps', name: '⚡ TPS' },
+    { key: 'showTps', name: 'TPS' },
     { key: 'showUsage', name: '用量' },
     { key: 'showQuota', name: '额度' },
     { key: 'showPermission', name: '权限' }
