@@ -175,6 +175,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         contextPercent: number | null;
         contextTokens: number | null;
         contextWindow: number | null;
+        breakdown?: any;
     };
     const usageByThread = new Map<string, UsageTotals>();
     const pricingByModel = new Map<string, any | null>();
@@ -371,50 +372,38 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     };
 
     const usageTooltip = (): string => {
-        const L = layoutNow();
         const u = activeUsage();
         if (!u) return '用量: 还没有数据（发一条消息后更新）';
         const c = usageCosts(u);
         const est = !u.pricing;
-        const ctxPct = u.contextPercent;
-        const ctxLine =
-            ctxPct !== null && u.contextWindow
-                ? `${ctxPct.toFixed(1)}% · ${cFmt(u.contextTokens ?? 0)} / ${cFmt(u.contextWindow)}`
-                : null;
-        const priceLine = u.pricing
-            ? `输入 $${u.pricing.input ?? 0} · 输出 $${u.pricing.output ?? 0}${u.pricing.cacheRead != null ? ` · 缓存 $${u.pricing.cacheRead}` : ''} / 1M`
-            : `无官方定价，按 $${FALLBACK_PER_M}/1M 估算`;
-        if (L === 'v1' || L === 'v4') {
-            const lines: string[] = [];
-            lines.push('用量 · 本线程累计');
-            lines.push(SEP);
-            if (ctxLine) lines.push(`上下文 ${ctxLine}`);
-            lines.push(SEP);
-            lines.push(`输入  ${padR(cFmt(u.inputTokens), 7)} ${costFmt(c.inputCost)}`);
-            lines.push(`输出  ${padR(cFmt(u.outputTokens), 7)} ${costFmt(c.outputCost)}`);
-            lines.push(`缓存  ${padR(cFmt(u.cachedInputTokens), 7)} ${costFmt(c.cacheReadCost)}`);
-            lines.push(`合计  ${padR(cFmt(u.totalTokens), 7)} ${costFmt(c.totalCost)}${est ? '（估）' : ''}`);
-            lines.push(SEP);
-            lines.push(`定价/1M: ${priceLine}`);
-            lines.push(`${u.messageCount} 条消息`);
-            return fitLines(lines);
-        }
-        if (L === 'v2') {
-            const lines: string[] = [];
-            lines.push(`用量 ${cFmt(u.totalTokens)} · ${costFmt(c.totalCost)}${est ? '(估)' : ''}`);
-            if (ctxPct !== null && u.contextWindow) {
-                lines.push(`上下文 ${bar(ctxPct, 10)} ${ctxPct.toFixed(1)}%  ${cFmt(u.contextTokens ?? 0)}/${cFmt(u.contextWindow)}`);
-            }
-            lines.push(`输入 ${cFmt(u.inputTokens)} · 输出 ${cFmt(u.outputTokens)} · 缓存 ${cFmt(u.cachedInputTokens)}`);
-            lines.push(`成本 入 ${costFmt(c.inputCost)} · 出 ${costFmt(c.outputCost)} · 缓 ${costFmt(c.cacheReadCost)}`);
-            lines.push(`定价/1M: ${priceLine}`);
-            return lines.join('\n');
-        }
+        const pr = u.pricing;
+        const price = (v: any) => (pr ? `$${v ?? 0}` : '—');
         const lines: string[] = [];
-        lines.push(`用量 ${cFmt(u.totalTokens)} · ${costFmt(c.totalCost)}${est ? '(估)' : ''}`);
-        if (ctxLine) lines.push(`上下文 ${ctxLine}`);
-        lines.push(`定价 ${priceLine}`);
-        return lines.join('\n');
+        lines.push('用量 · 本线程累计');
+        lines.push(SEP);
+        if (u.contextPercent !== null && u.contextWindow) {
+            lines.push(`上下文 ${u.contextPercent.toFixed(1)}% · ${cFmt(u.contextTokens ?? 0)} / ${cFmt(u.contextWindow)}`);
+        }
+        const b: any = (u as any).breakdown;
+        if (b) {
+            lines.push(`  工具 ≈${fmtCompact(b.tools, numDec())}（${b.toolsCount}）· 技能 ≈${fmtCompact(b.skills, numDec())}（${b.skillCount}）· MCP ≈${fmtCompact(b.mcp, numDec())}（${b.mcpCount}）`);
+            if (b.mcpServers && b.mcpServers.length) lines.push(`  MCP 服务: ${b.mcpServers.join(', ')}`);
+            lines.push(`  系统+对话 ≈${fmtCompact(b.rest, numDec())}`);
+        }
+        lines.push(SEP);
+        const rows: [string, string, string, string][] = [
+            ['项目', '用量', '单价/1M', '成本'],
+            ['输入', cFmt(u.inputTokens), price(pr?.input), costFmt(c.inputCost)],
+            ['输出', cFmt(u.outputTokens), price(pr?.output), costFmt(c.outputCost)],
+            ['缓存', cFmt(u.cachedInputTokens), price(pr?.cacheRead), costFmt(c.cacheReadCost)],
+            ['合计', cFmt(u.totalTokens), '', `${costFmt(c.totalCost)}${est ? '（估）' : ''}`],
+        ];
+        for (const r of rows) {
+            lines.push(`${padR(r[0], 4)} ${padR(r[1], 8)} ${padR(r[2], 9)} ${r[3]}`.trimEnd());
+        }
+        lines.push(SEP);
+        lines.push(`${u.messageCount} 条消息${est ? ` · 无官方定价，按 $${FALLBACK_PER_M}/1M 估算` : ''}`);
+        return fitLines(lines);
     };
 
     const trunc = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
@@ -622,6 +611,50 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         return null;
     };
 
+    const approxTokens = (str: string): number => {
+        let cjk = 0;
+        for (const ch of str) {
+            const cp = ch.codePointAt(0) ?? 0;
+            if ((cp >= 0x2e80 && cp <= 0x9fff) || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0x20000 && cp <= 0x2ffff)) cjk++;
+        }
+        return Math.round(cjk + (str.length - cjk) / 4);
+    };
+    let defsCacheAt = 0;
+    let toolDefs = new Map<string, { tokens: number; kind: 'builtin' | 'mcp'; server?: string }>();
+    let skillDefs = new Map<string, { tokens: number }>();
+    const loadContextDefs = async () => {
+        if (toolDefs.size && Date.now() - defsCacheAt < 120000) return;
+        try {
+            const apiBase = `http://127.0.0.1:${almaPort()}`;
+            const [tl, ml, sk] = await Promise.all([
+                fetchJson(`${apiBase}/api/tools/list`, 5000).catch(() => null),
+                fetchJson(`${apiBase}/api/mcp-client/tools`, 5000).catch(() => null),
+                fetchJson(`${apiBase}/api/skills`, 5000).catch(() => null),
+            ]);
+            const map = new Map<string, { tokens: number; kind: 'builtin' | 'mcp'; server?: string }>();
+            for (const t of tl?.tools ?? []) {
+                const tokens = approxTokens(JSON.stringify({ name: t.name, description: t.description ?? '', inputSchema: t.inputSchema ?? {} }));
+                map.set(String(t.name), { tokens, kind: 'builtin' });
+            }
+            for (const t of ml?.tools ?? []) {
+                const tokens = approxTokens(JSON.stringify({ name: t.name, description: t.description ?? '', inputSchema: t.inputSchema ?? {} }));
+                const info = { tokens, kind: 'mcp' as const, server: t.serverName || 'mcp' };
+                if (t.id) map.set(String(t.id), info);
+                if (t.name && !map.has(String(t.name))) map.set(String(t.name), info);
+            }
+            toolDefs = map;
+            const sm = new Map<string, { tokens: number }>();
+            for (const sk2 of sk?.skills ?? []) {
+                if (sk2.enabled === false) continue;
+                const tokens = approxTokens(`${sk2.name}: ${sk2.description ?? ''}`);
+                if (sk2.name) sm.set(String(sk2.name), { tokens });
+                if (sk2.id) sm.set(String(sk2.id), { tokens });
+            }
+            skillDefs = sm;
+            defsCacheAt = Date.now();
+        } catch {}
+    };
+
     const fetchUsage = async (tid: string) => {
         try {
             const apiBase = `http://127.0.0.1:${almaPort()}`;
@@ -635,14 +668,25 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             let cachedInputTokens = 0;
             let totalTokens = 0;
             let messageCount = 0;
+            let lastBreak: { tools: string[]; skills: string[] } | null = null;
             for (const r of list) {
                 const u = r?.metadata?.usage;
-                if (!u) continue;
-                inputTokens += u.inputTokens ?? 0;
-                outputTokens += u.outputTokens ?? 0;
-                cachedInputTokens += u.cachedInputTokens ?? 0;
-                totalTokens += u.totalTokens ?? (u.inputTokens ?? 0) + (u.outputTokens ?? 0);
-                messageCount++;
+                if (u) {
+                    inputTokens += u.inputTokens ?? 0;
+                    outputTokens += u.outputTokens ?? 0;
+                    cachedInputTokens += u.cachedInputTokens ?? 0;
+                    totalTokens += u.totalTokens ?? (u.inputTokens ?? 0) + (u.outputTokens ?? 0);
+                    messageCount++;
+                }
+                const md = r?.metadata;
+                if (md && (Array.isArray(md.loadedTools) || Array.isArray(md.autoSelectedSkillNames))) {
+                    lastBreak = {
+                        tools: Array.isArray(md.loadedTools) ? md.loadedTools.filter((x: any) => typeof x === 'string') : [],
+                        skills: Array.isArray(md.autoSelectedSkillNames)
+                            ? md.autoSelectedSkillNames.filter((x: any) => typeof x === 'string')
+                            : [],
+                    };
+                }
             }
             let pricing: UsageTotals['pricing'] = null;
             let contextPercent: number | null = null;
@@ -677,6 +721,46 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                     }
                 } catch {}
             }
+            let breakdown: any = null;
+            if (contextTokens !== null && lastBreak && (lastBreak.tools.length || lastBreak.skills.length)) {
+                await loadContextDefs();
+                let toolsTok = 0;
+                let toolsCount = 0;
+                let mcpTok = 0;
+                let mcpCount = 0;
+                const mcpServers = new Set<string>();
+                for (const name of lastBreak.tools) {
+                    const d = toolDefs.get(name);
+                    if (!d) continue;
+                    if (d.kind === 'mcp') {
+                        mcpTok += d.tokens;
+                        mcpCount++;
+                        if (d.server) mcpServers.add(d.server);
+                    } else {
+                        toolsTok += d.tokens;
+                        toolsCount++;
+                    }
+                }
+                let skillTok = 0;
+                let skillCount = 0;
+                for (const sn of lastBreak.skills) {
+                    const d = skillDefs.get(sn);
+                    if (!d) continue;
+                    skillTok += d.tokens;
+                    skillCount++;
+                }
+                const rest = Math.max(0, contextTokens - toolsTok - mcpTok - skillTok);
+                breakdown = {
+                    tools: toolsTok,
+                    toolsCount,
+                    mcp: mcpTok,
+                    mcpCount,
+                    mcpServers: [...mcpServers],
+                    skills: skillTok,
+                    skillCount,
+                    rest,
+                };
+            }
             usageByThread.set(tid, {
                 inputTokens,
                 outputTokens,
@@ -687,6 +771,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                 contextPercent,
                 contextTokens,
                 contextWindow,
+                breakdown,
             });
             refreshItems();
         } catch (e) {
@@ -1008,6 +1093,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                 messages: u.messageCount,
                 estimated: !pr,
                 fallbackPerM: FALLBACK_PER_M,
+                breakdown: (u as any).breakdown ?? null,
             };
         }
         return {
@@ -1244,6 +1330,10 @@ const PANEL_HTML = `<!doctype html>
   .ctxbar { flex: 1; height: 6px; border-radius: 3px; background: rgba(128,128,128,.25); overflow: hidden; }
   .ctxbar i { display: block; height: 100%; background: var(--alma-primary, #3b82f6); }
   .small { font-size: 11px; color: var(--alma-muted-foreground, #888); margin-top: 6px; }
+  .ctxbreak { margin-top: 8px; border: 1px solid var(--alma-border, #333); border-radius: 8px; background: var(--alma-card, rgba(255,255,255,.03)); padding: 2px 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .ctxbreak .cbrow { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--alma-border, #2a2a2a); }
+  .ctxbreak .cbrow:last-child { border-bottom: none; }
+  .ctxbreak .cbrow .cbk { color: var(--alma-muted-foreground, #999); }
 </style>
 </head>
 <body>
@@ -1476,6 +1566,26 @@ const PANEL_HTML = `<!doctype html>
         var cb = document.createElement('div'); cb.className = 'ctxbar';
         var ci = document.createElement('i'); ci.style.width = Math.max(0, Math.min(100, ud.contextPercent)) + '%';
         cb.appendChild(ci); cr.appendChild(ct); cr.appendChild(cb); us.appendChild(cr);
+      }
+      if (ud.breakdown) {
+        function fmtTok(v) {
+          if (v >= 1000000) return (Math.floor(v / 100000) / 10) + 'M';
+          if (v >= 1000) return (Math.floor(v / 100) / 10) + 'K';
+          return String(v);
+        }
+        var bd = ud.breakdown;
+        var bw = document.createElement('div'); bw.className = 'ctxbreak';
+        function addCb(label, right) {
+          var row = document.createElement('div'); row.className = 'cbrow';
+          var k = document.createElement('span'); k.className = 'cbk'; k.textContent = label;
+          var v = document.createElement('span'); v.textContent = right;
+          row.appendChild(k); row.appendChild(v); bw.appendChild(row);
+        }
+        addCb('工具（' + bd.toolsCount + ' 个）', '≈' + fmtTok(bd.tools));
+        addCb('技能（' + bd.skillCount + ' 个）', '≈' + fmtTok(bd.skills));
+        addCb('MCP（' + bd.mcpCount + ' 个' + (bd.mcpServers && bd.mcpServers.length ? ' · ' + bd.mcpServers.join(', ') : '') + '）', '≈' + fmtTok(bd.mcp));
+        addCb('系统提示词 + 对话', '≈' + fmtTok(bd.rest));
+        us.appendChild(bw);
       }
       var ms = document.createElement('div'); ms.className = 'small'; ms.textContent = ud.messages + ' 条消息'; us.appendChild(ms);
       if (ud.estimated) {
