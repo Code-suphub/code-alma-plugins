@@ -1,0 +1,148 @@
+{
+  "id": "magpie-status",
+  "name": "Magpie Status",
+  "version": "1.4.0",
+  "description": "Status bar: magpie provider quotas, latest TPS and tool permission mode",
+  "author": {
+    "name": "bilibili"
+  },
+  "main": "main.ts",
+  "engines": {
+    "alma": ">=0.1.0"
+  },
+  "type": "ui",
+  "permissions": [
+    "chat:read",
+    "network:localhost",
+    "notifications",
+    "settings:write"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "magpieStatus.showQuotas",
+        "title": "Show Magpie Quotas",
+        "category": "Magpie"
+      },
+      {
+        "id": "magpieStatus.pickProviders",
+        "title": "Pick Providers to Show",
+        "category": "Magpie"
+      },
+      {
+        "id": "magpieStatus.pickWindows",
+        "title": "Pick Quota Windows to Show",
+        "category": "Magpie"
+      },
+      {
+        "id": "magpieStatus.refresh",
+        "title": "Refresh Magpie Quotas",
+        "category": "Magpie"
+      },
+      {
+        "id": "magpieStatus.togglePermission",
+        "title": "Toggle Tool Permission Mode",
+        "category": "Magpie"
+      }
+    ],
+    "configuration": {
+      "title": "Magpie Status",
+      "properties": {
+        "magpieStatus.baseUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:3425",
+          "description": "Magpie 本地服务地址"
+        },
+        "magpieStatus.refreshSec": {
+          "type": "number",
+          "default": 60,
+          "minimum": 10,
+          "maximum": 600,
+          "description": "额度刷新间隔（秒）"
+        },
+        "magpieStatus.maxProviders": {
+          "type": "number",
+          "default": 2,
+          "minimum": 0,
+          "maximum": 8,
+          "description": "额度那一项里最多显示几个 provider（按剩余%从低到高）"
+        },
+        "magpieStatus.alignment": {
+          "type": "string",
+          "default": "right",
+          "enum": [
+            "right",
+            "left"
+          ],
+          "description": "状态栏项在输入框下方工具行里的对齐方向（left / right）"
+        },
+        "magpieStatus.providerFilter": {
+          "type": "string",
+          "default": "(全部)",
+          "enum": [
+            "(全部)",
+            "bilibili",
+            "codearts",
+            "codex",
+            "copilot",
+            "fuckrobot",
+            "openai",
+            "opencode-go",
+            "opencode-zen-free",
+            "openrouter",
+            "qoder-cn",
+            "workbuddy",
+            "workbuddy-ai"
+          ],
+          "description": "只显示下拉选中的 provider（单选）；多选请点状态栏的「额度」项"
+        },
+        "magpieStatus.windowFilter": {
+          "type": "string",
+          "default": "(全部)",
+          "enum": [
+            "(全部)",
+            "30 days",
+            "5 hours",
+            "7 days",
+            "Chat requests",
+            "Completions",
+            "Credits",
+            "Extra credits",
+            "Free models",
+            "Month",
+            "Total credits",
+            "deepseek-v4.1-flash tokens (est.)",
+            "总积分",
+            "赠送积分包"
+          ],
+          "description": "只显示下拉选中的额度窗口（单选，如 5 hours）；多选请点状态栏的「额度」项"
+        },
+        "magpieStatus.layout": {
+          "type": "string",
+          "default": "v1 分区卡片",
+          "enum": [
+            "v1 分区卡片",
+            "v2 进度条",
+            "v3 极简",
+            "v4 混合"
+          ],
+          "description": "弹窗与悬浮面板的布局风格（v4 混合 = v2 进度条弹窗 + v1 卡片式悬浮）；点状态栏「额度」项里 🎨 布局 也可一键切换"
+        },
+        "magpieStatus.decimals": {
+          "type": "number",
+          "default": 1,
+          "description": "数字缩写（K/M）保留几位小数，超出直接舍去（0-4）"
+        },
+        "magpieStatus.costDecimals": {
+          "type": "number",
+          "default": 4,
+          "description": "成本 $ 保留几位小数（0-6）"
+        }
+      }
+    }
+  },
+  "repository": "https://github.com/Code-suphub/code-alma-plugins"
+}
