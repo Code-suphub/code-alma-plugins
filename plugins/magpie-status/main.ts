@@ -1431,6 +1431,10 @@ const PANEL_HTML = `<!doctype html>
   }
   section:last-child { margin-bottom: 0; }
   section h2 { font-size: 11.5px; font-weight: 600; color: var(--alma-muted-foreground, #9a9ea6); margin: 0 0 8px; letter-spacing: .03em; }
+  .sec-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; }
+  .sec-head h2 { margin: 0; }
+  button.link { background: transparent; border: none; color: var(--alma-primary, #6ea8fe); font-size: 11.5px; cursor: pointer; padding: 2px 6px; border-radius: 6px; font-weight: 500; }
+  button.link:hover { background: var(--alma-accent, rgba(255,255,255,.06)); text-decoration: underline; }
   .hint { font-size: 11px; color: var(--alma-muted-foreground, #8b8f96); margin: 6px 0 0; line-height: 1.5; }
   .hint-top { margin: 0 0 8px; }
 
@@ -1526,12 +1530,12 @@ const PANEL_HTML = `<!doctype html>
 
   <div class="pane" id="pane-quota">
     <section id="sec-provider">
-      <h2>显示的 Provider</h2>
-      <p class="hint" style="margin:0 0 6px">勾选要显示的项；全勾或全不勾 = 全部</p>
+      <div class="sec-head"><h2>显示的 Provider</h2><button type="button" class="link" id="allProviders">全选</button></div>
+      <p class="hint" style="margin:0 0 8px">勾选要显示的项；全勾或全不勾 = 全部</p>
       <div class="list" id="providers"></div>
     </section>
     <section id="sec-window">
-      <h2>额度窗口</h2>
+      <div class="sec-head"><h2>额度窗口</h2><button type="button" class="link" id="allWindows">全选</button></div>
       <div class="list" id="windows"></div>
     </section>
   </div>
@@ -1577,7 +1581,6 @@ const PANEL_HTML = `<!doctype html>
   </div>
 </main>
 <footer>
-  <button class="btn ghost" id="all">全选</button>
   <span class="spacer"></span>
   <button class="btn" id="cancel">取消</button>
   <button class="btn primary" id="done">完成</button>
@@ -1644,15 +1647,16 @@ const PANEL_HTML = `<!doctype html>
     return b;
   }
 
-  function allChecked() {
-    if (!state) return false;
-    var ps = state.providers || [];
-    var ws = state.windows || [];
-    for (var i = 0; i < ps.length; i++) if (!draft.providers[ps[i].name]) return false;
-    for (var j = 0; j < ws.length; j++) if (!draft.windows[ws[j].name]) return false;
+  function allOf(list, map) {
+    if (!list.length) return false;
+    for (var i = 0; i < list.length; i++) if (!map[list[i].name]) return false;
     return true;
   }
-  function updateAllLabel() { byId('all').textContent = allChecked() ? '清空' : '全选'; }
+  function updateAllLabel() {
+    if (!state) return;
+    byId('allProviders').textContent = allOf(state.providers || [], draft.providers) ? '清空' : '全选';
+    byId('allWindows').textContent = allOf(state.windows || [], draft.windows) ? '清空' : '全选';
+  }
 
   function renderTabs() {
     var tb = byId('tabs').children;
@@ -1662,7 +1666,6 @@ const PANEL_HTML = `<!doctype html>
       var pane = byId('pane-' + id);
       if (pane) pane.style.display = id === draft.tab ? '' : 'none';
     }
-    byId('all').style.display = draft.tab === 'quota' ? '' : 'none';
   }
 
   function render() {
@@ -1792,10 +1795,15 @@ const PANEL_HTML = `<!doctype html>
   byId('decimals').addEventListener('input', function (ev) { draft.decimals = Number(ev.target.value); });
   byId('costDecimals').addEventListener('input', function (ev) { draft.costDecimals = Number(ev.target.value); });
 
-  byId('all').addEventListener('click', function () {
+  byId('allProviders').addEventListener('click', function () {
     if (!state) return;
-    var target = !allChecked();
+    var target = !allOf(state.providers || [], draft.providers);
     (state.providers || []).forEach(function (it) { draft.providers[it.name] = target; });
+    render();
+  });
+  byId('allWindows').addEventListener('click', function () {
+    if (!state) return;
+    var target = !allOf(state.windows || [], draft.windows);
     (state.windows || []).forEach(function (it) { draft.windows[it.name] = target; });
     render();
   });
