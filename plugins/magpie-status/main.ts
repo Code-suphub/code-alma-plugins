@@ -546,7 +546,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                     lines.push(`💰 ${padEndW(d.provider, w)} ${d.balance ?? ''}`.trimEnd());
                     continue;
                 }
-                lines.push(`${dot(d.worstPct)} ${padEndW(d.provider, w)} ${padR(Math.round(d.worstPct) + '%', 4)}`.trimEnd());
+                lines.push(`${dot(d.worstPct)} ${d.provider}`);
                 const ww = Math.max(...d.wins.map((x) => dispWidth(x.name)));
                 for (const win of d.wins) {
                     lines.push(`   ${padEndW(win.name, ww)}  ${padR(Math.round(win.pct) + '%', 4)}`.trimEnd());
@@ -571,7 +571,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                     lines.push(`${padR(trunc(d.provider, w), w)} 💰 ${d.balance ?? ''}`);
                     continue;
                 }
-                lines.push(`${padR(trunc(d.provider, w), w)} ${bar(d.worstPct, 8)} ${padR(Math.round(d.worstPct) + '%', 4)}`);
+                lines.push(`${padR(trunc(d.provider, w), w)} ${bar(d.worstPct, 8)}`.trimEnd());
                 const ww = Math.max(...d.wins.map((x) => dispWidth(x.name)));
                 for (const win of d.wins) {
                     lines.push(`   ${padEndW(win.name, ww)} ${bar(win.pct, 6)} ${padR(Math.round(win.pct) + '%', 4)}`);
@@ -1788,10 +1788,10 @@ const PANEL_HTML = `<!doctype html>
     ps.forEach(function (it) {
       var wrap = document.createElement('div'); wrap.className = 'pv';
       wrap.appendChild(row(it, !!draft.providers[it.name], function (on) {
-        draft.providers[it.name] = on; updateAllLabel();
+        draft.providers[it.name] = on; render();
       }));
       var wins = it.windows || [];
-      if (wins.length) {
+      if (wins.length && draft.providers[it.name]) {
         var sub = document.createElement('div'); sub.className = 'subrows';
         if (!draft.providerWindows[it.name]) {
           draft.providerWindows[it.name] = {};
