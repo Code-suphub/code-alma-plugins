@@ -186,13 +186,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     let autoApprove: boolean | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
 
-    const currentTps = (): TpsInfo | null => {
-        const a = activeThreadId ? tpsByThread.get(activeThreadId) ?? null : null;
-        if (a?.live) return a;
-        const l = liveTid ? tpsByThread.get(liveTid) ?? null : null;
-        if (l?.live) return l;
-        return a ?? l;
-    };
+    const currentTps = (): TpsInfo | null => (activeThreadId ? tpsByThread.get(activeThreadId) ?? null : null);
 
     const activeUsage = (): UsageTotals | null =>
         activeThreadId ? usageByThread.get(activeThreadId) ?? null : null;
