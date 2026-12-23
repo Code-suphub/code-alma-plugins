@@ -386,8 +386,9 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         }
         const b: any = (u as any).breakdown;
         if (b) {
-            lines.push(`  工具 ≈${fmtCompact(b.tools, numDec())}（${b.toolsCount}）· 技能 ≈${fmtCompact(b.skills, numDec())}（${b.skillCount}）· MCP ≈${fmtCompact(b.mcp, numDec())}（${b.mcpCount}）`);
-            if (b.mcpServers && b.mcpServers.length) lines.push(`  MCP 服务: ${b.mcpServers.join(', ')}`);
+            lines.push(`  工具 ≈${fmtCompact(b.tools, numDec())}（${b.toolsCount} 个）`);
+            lines.push(`  技能 ≈${fmtCompact(b.skills, numDec())}（${b.skillCount} 个）`);
+            lines.push(`  MCP ≈${fmtCompact(b.mcp, numDec())}（${b.mcpCount} 个${b.mcpServers && b.mcpServers.length ? ` · ${b.mcpServers.join(', ')}` : ''}）`);
             lines.push(`  系统+对话 ≈${fmtCompact(b.rest, numDec())}`);
         }
         lines.push(SEP);
