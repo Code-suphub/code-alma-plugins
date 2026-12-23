@@ -990,29 +990,25 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             return pct;
         };
         const u = activeUsage();
-        let usage: any[] = [];
+        let usage: any = null;
         if (u) {
             const c = usageCosts(u);
-            usage = [
-                {
-                    k: '合计 tokens',
-                    v: cFmt(u.totalTokens),
-                    s: `输入 ${cFmt(u.inputTokens)} · 输出 ${cFmt(u.outputTokens)} · 缓存 ${cFmt(u.cachedInputTokens)}`,
-                },
-                {
-                    k: '估算成本',
-                    v: `${costFmt(c.totalCost)}${u.pricing ? '' : ' *'}`,
-                    s: u.pricing
-                        ? `定价/1M：入 $${u.pricing.input ?? 0} · 出 $${u.pricing.output ?? 0}${u.pricing.cacheRead != null ? ` · 缓 $${u.pricing.cacheRead}` : ''}`
-                        : `无官方定价，按 $${FALLBACK_PER_M}/1M 估算`,
-                },
-                {
-                    k: '上下文',
-                    v: u.contextPercent !== null ? `${u.contextPercent.toFixed(1)}%` : '—',
-                    s: u.contextWindow ? `${cFmt(u.contextTokens ?? 0)} / ${cFmt(u.contextWindow)}` : '',
-                },
-                { k: '消息数', v: `${u.messageCount}`, s: '本线程' },
-            ];
+            const pr = u.pricing;
+            const price = (v: any) => (pr ? `$${v ?? 0}` : '*');
+            usage = {
+                rows: [
+                    { name: '输入', tokens: cFmt(u.inputTokens), price: price(pr?.input), cost: costFmt(c.inputCost) },
+                    { name: '输出', tokens: cFmt(u.outputTokens), price: price(pr?.output), cost: costFmt(c.outputCost) },
+                    { name: '缓存', tokens: cFmt(u.cachedInputTokens), price: price(pr?.cacheRead), cost: costFmt(c.cacheReadCost) },
+                    { name: '合计', tokens: cFmt(u.totalTokens), price: '', cost: costFmt(c.totalCost), total: true },
+                ],
+                contextPercent: u.contextPercent,
+                contextTokens: u.contextTokens !== null ? cFmt(u.contextTokens ?? 0) : null,
+                contextWindow: u.contextWindow !== null ? cFmt(u.contextWindow) : null,
+                messages: u.messageCount,
+                estimated: !pr,
+                fallbackPerM: FALLBACK_PER_M,
+            };
         }
         return {
             type: 'state',
@@ -1237,6 +1233,17 @@ const PANEL_HTML = `<!doctype html>
   button.btn.ghost { border-color: transparent; background: transparent; }
   .empty { color: var(--alma-muted-foreground, #888); font-size: 12px; padding: 8px 10px; }
   .err { color: var(--alma-destructive, #f87171); font-size: 12px; margin-bottom: 8px; }
+  .utable-wrap { border: 1px solid var(--alma-border, #333); border-radius: 8px; overflow: hidden; background: var(--alma-card, rgba(255,255,255,.03)); }
+  table.utable { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .utable th { text-align: left; font-weight: 500; color: var(--alma-muted-foreground, #999); font-size: 11px; padding: 7px 10px; border-bottom: 1px solid var(--alma-border, #333); }
+  .utable td { padding: 7px 10px; border-bottom: 1px solid var(--alma-border, #2a2a2a); }
+  .utable th:not(:first-child), .utable td:not(:first-child) { text-align: right; }
+  .utable tbody tr:last-child td { border-bottom: none; }
+  .utable tr.total td { font-weight: 600; border-top: 1px solid var(--alma-border, #333); }
+  .ctxrow { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--alma-muted-foreground, #999); font-variant-numeric: tabular-nums; }
+  .ctxbar { flex: 1; height: 6px; border-radius: 3px; background: rgba(128,128,128,.25); overflow: hidden; }
+  .ctxbar i { display: block; height: 100%; background: var(--alma-primary, #3b82f6); }
+  .small { font-size: 11px; color: var(--alma-muted-foreground, #888); margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -1305,7 +1312,7 @@ const PANEL_HTML = `<!doctype html>
   <div class="pane" id="pane-usage" style="display:none">
     <section id="sec-usage">
       <h2>本线程用量</h2>
-      <div class="stats" id="usage"></div>
+      <div id="usage"></div>
     </section>
   </div>
 </main>
@@ -1442,16 +1449,38 @@ const PANEL_HTML = `<!doctype html>
     pm.appendChild(chip('每次询问', draft.autoApprove === false, function () { draft.autoApprove = false; render(); }));
 
     var us = byId('usage'); us.replaceChildren();
-    var st = state.usage || [];
-    if (st.length) {
-      st.forEach(function (s) {
-        var box = document.createElement('div'); box.className = 'stat';
-        var k = document.createElement('div'); k.className = 'k'; k.textContent = s.k;
-        var v = document.createElement('div'); v.className = 'v'; v.textContent = s.v;
-        box.appendChild(k); box.appendChild(v);
-        if (s.s) { var sub = document.createElement('div'); sub.className = 's'; sub.textContent = s.s; box.appendChild(sub); }
-        us.appendChild(box);
+    var ud = state.usage;
+    if (ud && ud.rows) {
+      var wrap = document.createElement('div'); wrap.className = 'utable-wrap';
+      var tbl = document.createElement('table'); tbl.className = 'utable';
+      var thead = document.createElement('thead');
+      var trh = document.createElement('tr');
+      ['项目', '用量', '单价/1M', '成本'].forEach(function (h) {
+        var th = document.createElement('th'); th.textContent = h; trh.appendChild(th);
       });
+      thead.appendChild(trh); tbl.appendChild(thead);
+      var tb = document.createElement('tbody');
+      ud.rows.forEach(function (r) {
+        var tr = document.createElement('tr');
+        if (r.total) tr.className = 'total';
+        [r.name, r.tokens, r.price || '', r.cost || ''].forEach(function (v, idx) {
+          var td = document.createElement('td'); td.textContent = String(v); tr.appendChild(td);
+        });
+        tb.appendChild(tr);
+      });
+      tbl.appendChild(tb); wrap.appendChild(tbl); us.appendChild(wrap);
+      if (typeof ud.contextPercent === 'number') {
+        var cr = document.createElement('div'); cr.className = 'ctxrow';
+        var ct = document.createElement('span');
+        ct.textContent = '上下文 ' + ud.contextPercent.toFixed(1) + '%' + (ud.contextWindow ? ' · ' + (ud.contextTokens || '0') + ' / ' + ud.contextWindow : '');
+        var cb = document.createElement('div'); cb.className = 'ctxbar';
+        var ci = document.createElement('i'); ci.style.width = Math.max(0, Math.min(100, ud.contextPercent)) + '%';
+        cb.appendChild(ci); cr.appendChild(ct); cr.appendChild(cb); us.appendChild(cr);
+      }
+      var ms = document.createElement('div'); ms.className = 'small'; ms.textContent = ud.messages + ' 条消息'; us.appendChild(ms);
+      if (ud.estimated) {
+        var est = document.createElement('div'); est.className = 'small'; est.textContent = '* 无官方定价，按 $' + ud.fallbackPerM + '/1M 估算'; us.appendChild(est);
+      }
     } else {
       var e3 = document.createElement('div'); e3.className = 'empty'; e3.textContent = '还没有数据（发一条消息后更新）'; us.appendChild(e3);
     }
