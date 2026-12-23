@@ -1,7 +1,7 @@
 {
   "id": "magpie-status",
   "name": "Magpie Status",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Status bar: magpie provider quotas, latest TPS and tool permission mode",
   "author": {
     "name": "bilibili"
