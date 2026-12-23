@@ -1028,92 +1028,17 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         const L = layoutNow();
         const selProvTxt = selectedProviders.join(', ') || '全部';
         const selWinTxt = selectedWindows.join(', ') || '全部';
-        const itemsList: any[] = [];
-
         const curLabel = LAYOUTS.find((l) => l.id === L)?.label ?? 'v1 分区卡片';
-        if (L === 'v1') {
-            itemsList.push({ label: '⚙ 选择显示的 Provider…', description: selProvTxt, value: '__pickProviders__' });
-            itemsList.push({ label: '⚙ 选择显示的额度窗口…', description: selWinTxt, value: '__pickWindows__' });
-            itemsList.push({ label: '⟳ 刷新额度', value: '__refresh__' });
-            itemsList.push({ label: `🎨 布局: ${curLabel}`, description: '点击切换', value: '__cycleLayout__' });
-        } else if (L === 'v2' || L === 'v4') {
-            itemsList.push({ label: '⚙ Provider', description: selProvTxt, value: '__pickProviders__' });
-            itemsList.push({ label: '⚙ 窗口', description: selWinTxt, value: '__pickWindows__' });
-            itemsList.push({ label: '⟳ 刷新', value: '__refresh__' });
-            itemsList.push({ label: `🎨 布局: ${curLabel}`, description: '点击切换', value: '__cycleLayout__' });
-        } else {
-            itemsList.push({ label: `⚙ Provider · ${selProvTxt}`, value: '__pickProviders__' });
-            itemsList.push({ label: `⚙ 窗口 · ${selWinTxt}`, value: '__pickWindows__' });
-            itemsList.push({ label: '⟳ 刷新', value: '__refresh__' });
-            itemsList.push({ label: `🎨 布局: ${curLabel}`, value: '__cycleLayout__' });
-        }
-
-        for (const row of quotas) {
-            const who = [row.plan, row.user].filter(Boolean).join(' · ');
-            if (row.error) {
-                if (L === 'v1') {
-                    itemsList.push({ label: `🔴 ${row.provider}${who ? ` · ${who}` : ''}`, description: '⚠ 出错', detail: row.error, value: `${row.provider}:error` });
-                } else if (L === 'v2' || L === 'v4') {
-                    itemsList.push({ label: `⚠ ${row.provider}${row.plan ? ` · ${row.plan}` : ''}`, description: '出错 · 点击看原因', detail: row.error, value: `${row.provider}:error` });
-                } else {
-                    itemsList.push({ label: `⚠ ${row.provider} 出错`, detail: row.error, value: `${row.provider}:error` });
-                }
-                continue;
-            }
-            const rowWins = row.windows ?? [];
-            if (!rowWins.length) {
-                if (row.balance) {
-                    const detail = [row.readAt ? `读取于: ${row.readAt}` : '', row.name ? `服务: ${row.name}` : ''].filter(Boolean).join('  |  ');
-                    if (L === 'v1') {
-                        itemsList.push({ label: `💰 ${row.provider}${who ? ` · ${who}` : ''} — 余额`, description: row.balance, detail: detail || undefined, value: `${row.provider}:balance` });
-                    } else if (L === 'v2' || L === 'v4') {
-                        itemsList.push({ label: `${row.provider} · 余额`, description: `💰 ${row.balance}`, detail: detail || undefined, value: `${row.provider}:balance` });
-                    } else {
-                        itemsList.push({ label: `${row.provider} ${row.balance}`, detail: detail || undefined, value: `${row.provider}:balance` });
-                    }
-                }
-                continue;
-            }
-            for (const w of rowWins) {
-                const pct = typeof w.remaining === 'number' ? Math.round(w.remaining) : null;
-                const left = typeof w.remaining === 'number' ? `余 ${fmtPct(w.remaining)}` : '';
-                const used = typeof w.used === 'number' ? `${fmtPct(w.used)} 已用` : '';
-                const detail = [
-                    w.resetsAt ? `重置时间: ${w.resetsAt}` : '',
-                    w.limit !== undefined ? `额度上限: ${w.limit}${w.unit ? ' ' + w.unit : ''}` : '',
-                    row.name ? `服务: ${row.name}` : '',
-                ]
-                    .filter(Boolean)
-                    .join('  |  ');
-                if (L === 'v1') {
-                    itemsList.push({
-                        label: `${pct === null ? '●' : dot(pct)} ${row.provider}${who ? ` · ${who}` : ''} — ${w.name}`,
-                        description: [left, used, w.display].filter(Boolean).join(' · '),
-                        detail: detail || undefined,
-                        value: `${row.provider}:${w.name}`,
-                    });
-                } else if (L === 'v2' || L === 'v4') {
-                    itemsList.push({
-                        label: `${bar(pct ?? 0, 10)} ${padR(pct === null ? '?' : pct + '%', 4)} ${row.provider} · ${w.name}`,
-                        description: [w.display, used, row.user].filter(Boolean).join(' · '),
-                        detail: detail || undefined,
-                        value: `${row.provider}:${w.name}`,
-                    });
-                } else {
-                    itemsList.push({
-                        label: `${row.provider} ${pct === null ? '—' : pct + '%'} · ${w.name}`,
-                        description: [w.display, row.user].filter(Boolean).join(' · ') || undefined,
-                        detail: detail || undefined,
-                        value: `${row.provider}:${w.name}`,
-                    });
-                }
-            }
-        }
-
-        const title = `Magpie 额度 · ${new Date().toLocaleTimeString()}`;
-        const placeholder =
-            L === 'v1' ? '选一个看详情 · ⚙ 改显示范围 · 🎨 换布局 · Esc 关闭' : L === 'v2' || L === 'v4' ? '选一项看详情 · Esc 关闭' : '选一项看详情';
-        const picked = await ui.showQuickPick(itemsList, { title, placeholder });
+        const itemsList: any[] = [
+            { label: '⚙ Provider', description: selProvTxt, value: '__pickProviders__' },
+            { label: '⚙ 额度窗口', description: selWinTxt, value: '__pickWindows__' },
+            { label: '⟳ 刷新额度', value: '__refresh__' },
+            { label: '🎨 布局', description: curLabel, value: '__cycleLayout__' },
+        ];
+        const picked = await ui.showQuickPick(itemsList, {
+            title: 'Magpie 额度 · 设置',
+            placeholder: '选一项进入设置 · Esc 关闭',
+        });
         if (picked === '__pickProviders__') return runPickProviders();
         if (picked === '__pickWindows__') return runPickWindows();
         if (picked === '__refresh__') {
@@ -1125,9 +1050,6 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         if (picked === '__cycleLayout__') {
             await cycleLayout();
             return openQuotas();
-        }
-        if (typeof picked === 'string' && picked && !picked.endsWith(':error')) {
-            ui.showNotification(`已选择: ${picked}`, { type: 'info' });
         }
     };
     const showQuotas = commands.register('magpieStatus.showQuotas', openQuotas);
