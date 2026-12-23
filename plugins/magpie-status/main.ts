@@ -242,14 +242,10 @@ export async function activate(context: PluginContext): Promise<PluginActivation
 
     const describeUsage = (u: any): string => {
         const lines: string[] = [];
-        const l1: string[] = [];
-        if (typeof u.outputTokens === 'number') l1.push(`输出 ${fmtInt(u.outputTokens)} tok`);
-        if (typeof u.streamingDurationMs === 'number') l1.push(`流式 ${fmtDur(u.streamingDurationMs)}`);
-        if (l1.length) lines.push(l1.join(' · '));
-        const l2: string[] = [];
-        if (typeof u.peakTokensPerSecond === 'number') l2.push(`峰值 ${u.peakTokensPerSecond.toFixed(0)} tok/s`);
-        if (typeof u.timeToFirstTokenMs === 'number') l2.push(`首 token ${fmtDur(u.timeToFirstTokenMs)}`);
-        if (l2.length) lines.push(l2.join(' · '));
+        if (typeof u.outputTokens === 'number') lines.push(`输出 ${fmtInt(u.outputTokens)} tok`);
+        if (typeof u.streamingDurationMs === 'number') lines.push(`流式 ${fmtDur(u.streamingDurationMs)}`);
+        if (typeof u.peakTokensPerSecond === 'number') lines.push(`峰值 ${u.peakTokensPerSecond.toFixed(0)} t/s`);
+        if (typeof u.timeToFirstTokenMs === 'number') lines.push(`首 token ${fmtDur(u.timeToFirstTokenMs)}`);
         return lines.join('\n');
     };
 
@@ -349,7 +345,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         const dlines = (cur.detail ?? '').split('\n').filter(Boolean);
         if (L === 'v1' || L === 'v4') return fitLines([head, SEP, `${cur.tps.toFixed(1)} t/s`, ...dlines]);
         if (L === 'v2') return [head, `${cur.tps.toFixed(1)} t/s`, ...dlines.map((l) => `  ${l}`)].join('\n');
-        return `${head}: ${cur.tps.toFixed(1)} t/s${dlines.length ? `\n${dlines.join(' · ')}` : ''}`;
+        return `${head}: ${cur.tps.toFixed(1)} t/s${dlines.length ? `\n${dlines.join('\n')}` : ''}`;
     };
 
     const permTooltip = (): string => {
@@ -569,9 +565,33 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     };
     const showFlag = (key: string): boolean => settings.get<boolean>(`magpieStatus.${key}`, true) !== false;
 
+    const wrapTooltip = (text: string, maxW = 30): string => {
+        const out: string[] = [];
+        for (const line of text.split('\n')) {
+            if (dispWidth(line) <= maxW || !line.includes(' · ')) {
+                out.push(line);
+                continue;
+            }
+            const parts = line.split(' · ');
+            let cur = '';
+            for (const part of parts) {
+                const cand = cur ? `${cur} · ${part}` : part;
+                if (cur && dispWidth(cand) > maxW) {
+                    out.push(cur);
+                    cur = part;
+                } else {
+                    cur = cand;
+                }
+            }
+            if (cur) out.push(cur);
+        }
+        return out.join('\n');
+    };
+
     const applyItem = (it: any, text: string, tooltip: string) => {
+        const tip = wrapTooltip(tooltip);
         if (it.text !== text) it.text = text;
-        if (it.tooltip !== tooltip) it.tooltip = tooltip;
+        if (it.tooltip !== tip) it.tooltip = tip;
     };
 
     const refreshItems = () => {
@@ -1031,8 +1051,8 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             tpsByThread.set(tid, {
                 tps: shown,
                 detail: stalled
-                    ? `生成中 · 已输出 ≈${fmtInt(tok)} tok · 等待输出`
-                    : `生成中 · 已输出 ≈${fmtInt(tok)} tok（按流式文本实时估算）`,
+                    ? `生成中\n已输出 ≈${fmtInt(tok)} tok\n等待输出`
+                    : `生成中\n已输出 ≈${fmtInt(tok)} tok\n按流式文本实时估算`,
                 live: true,
             });
             refreshItems();
