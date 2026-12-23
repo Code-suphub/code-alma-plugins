@@ -1385,74 +1385,128 @@ const PANEL_HTML = `<!doctype html>
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body {
-    font-family: var(--alma-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    font-family: var(--alma-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif);
     font-size: 13px;
-    color: var(--alma-foreground, #e5e5e5);
-    background: var(--alma-background, #1e1e1e);
+    line-height: 1.45;
+    color: var(--alma-foreground, #e6e6e6);
+    background: var(--alma-background, #1b1b1d);
     display: flex; flex-direction: column; height: 100vh;
+    -webkit-font-smoothing: antialiased;
   }
-  header { padding: 14px 16px 8px; display: flex; align-items: center; gap: 8px; }
-  header h1 { font-size: 14px; margin: 0; font-weight: 600; }
-  header .meta { color: var(--alma-muted-foreground, #888); font-size: 11px; margin-left: auto; font-variant-numeric: tabular-nums; }
-  header button.icon { background: transparent; border: 1px solid var(--alma-border, #333); color: inherit; border-radius: 6px; padding: 3px 8px; cursor: pointer; font-size: 13px; }
-  header button.icon:hover { background: var(--alma-accent, rgba(255,255,255,.06)); }
-  .tabs { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--alma-border, #333); }
-  .tabs button { background: transparent; border: none; color: var(--alma-muted-foreground, #999); padding: 7px 10px; font-size: 12.5px; cursor: pointer; border-bottom: 2px solid transparent; font-family: inherit; }
-  .tabs button:hover { color: var(--alma-foreground, #e5e5e5); }
-  .tabs button.on { color: var(--alma-foreground, #e5e5e5); border-bottom-color: var(--alma-primary, #3b82f6); font-weight: 600; }
-  main { flex: 1; overflow-y: auto; padding: 12px 16px 16px; }
-  section { margin-bottom: 18px; }
+  button { font-family: inherit; transition: background .12s ease, border-color .12s ease, color .12s ease, opacity .12s ease; }
+
+  header { padding: 16px 16px 12px; display: flex; align-items: center; gap: 10px; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .01em; }
+  header .meta { color: var(--alma-muted-foreground, #8b8f96); font-size: 11px; margin-left: auto; font-variant-numeric: tabular-nums; }
+  header button.icon {
+    width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; border: 1px solid var(--alma-border, #333); color: var(--alma-muted-foreground, #aaa);
+    border-radius: 8px; cursor: pointer; font-size: 14px; line-height: 1;
+  }
+  header button.icon:hover { background: var(--alma-accent, rgba(255,255,255,.06)); color: var(--alma-foreground, #e6e6e6); }
+
+  .tabs {
+    display: flex; gap: 3px; margin: 0 16px 14px; padding: 3px;
+    background: var(--alma-card, rgba(255,255,255,.04));
+    border: 1px solid var(--alma-border, #2f2f33);
+    border-radius: 10px;
+  }
+  .tabs button {
+    flex: 1; border: none; background: transparent; color: var(--alma-muted-foreground, #9a9ea6);
+    padding: 6px 8px; border-radius: 7px; font-size: 12.5px; cursor: pointer; font-weight: 500;
+  }
+  .tabs button:hover { color: var(--alma-foreground, #e6e6e6); }
+  .tabs button.on { background: var(--alma-primary, #3b82f6); color: var(--alma-primary-foreground, #fff); font-weight: 600; }
+
+  main { flex: 1; overflow-y: auto; padding: 2px 16px 16px; }
+  main::-webkit-scrollbar { width: 8px; }
+  main::-webkit-scrollbar-thumb { background: var(--alma-border, #3a3a3f); border-radius: 4px; }
+
+  section {
+    background: var(--alma-card, rgba(255,255,255,.03));
+    border: 1px solid var(--alma-border, #2f2f33);
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+  }
   section:last-child { margin-bottom: 0; }
-  section h2 { font-size: 12px; font-weight: 600; color: var(--alma-muted-foreground, #999); margin: 0 0 6px; }
-  .hint { font-size: 11px; color: var(--alma-muted-foreground, #888); margin: 5px 0 0; }
-  .list { border: 1px solid var(--alma-border, #333); border-radius: 8px; overflow: hidden; background: var(--alma-card, rgba(255,255,255,.03)); }
-  label.row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; cursor: pointer; border-bottom: 1px solid var(--alma-border, #2a2a2a); }
+  section h2 { font-size: 11.5px; font-weight: 600; color: var(--alma-muted-foreground, #9a9ea6); margin: 0 0 8px; letter-spacing: .03em; }
+  .hint { font-size: 11px; color: var(--alma-muted-foreground, #8b8f96); margin: 6px 0 0; line-height: 1.5; }
+  .hint-top { margin: 0 0 8px; }
+
+  .list { border: 1px solid var(--alma-border, #2f2f33); border-radius: 10px; overflow: hidden; background: var(--alma-background, transparent); }
+  label.row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; cursor: pointer; border-bottom: 1px solid var(--alma-border, #2a2a2e); }
   label.row:last-child { border-bottom: none; }
-  label.row:hover { background: var(--alma-accent, rgba(255,255,255,.05)); }
-  label.row input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--alma-primary, #6ea8fe); margin: 0; cursor: pointer; }
-  label.row .name { flex: 1; }
-  label.row .val { color: var(--alma-muted-foreground, #999); display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; font-size: 12px; }
-  .bar { width: 44px; height: 5px; border-radius: 3px; background: rgba(128,128,128,.25); display: inline-block; overflow: hidden; }
-  .bar i { display: block; height: 100%; }
+  label.row:hover { background: var(--alma-accent, rgba(255,255,255,.045)); }
+  label.row input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--alma-primary, #6ea8fe); margin: 0; cursor: pointer; flex: none; }
+  label.row .name { flex: 1; font-size: 12.5px; }
+  label.row .val { color: var(--alma-muted-foreground, #9a9ea6); display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; font-size: 12px; }
+  .bar { width: 44px; height: 5px; border-radius: 3px; background: rgba(128,128,128,.22); display: inline-block; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 3px; }
+
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { border: 1px solid var(--alma-border, #3a3a3a); background: var(--alma-card, transparent); color: inherit; padding: 5px 12px; border-radius: 999px; cursor: pointer; font-size: 12px; font-family: inherit; }
+  .chip {
+    border: 1px solid var(--alma-border, #3a3a3f); background: transparent; color: var(--alma-foreground, #ddd);
+    padding: 5px 13px; border-radius: 999px; cursor: pointer; font-size: 12px;
+  }
   .chip:hover { background: var(--alma-accent, rgba(255,255,255,.06)); }
-  .chip.on { background: var(--alma-primary, #3b82f6); color: var(--alma-primary-foreground, #fff); border-color: transparent; }
-  .field { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--alma-muted-foreground, #999); }
+  .chip.on { background: var(--alma-primary, #3b82f6); color: var(--alma-primary-foreground, #fff); border-color: transparent; font-weight: 600; }
+
+  .field { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--alma-muted-foreground, #9a9ea6); }
   .field + .field { margin-top: 8px; }
-  .field input[type=number] { width: 60px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--alma-border, #3a3a3a); background: var(--alma-card, #1a1a1a); color: var(--alma-foreground, #eee); font-size: 12px; font-family: inherit; }
-  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .stat { border: 1px solid var(--alma-border, #333); border-radius: 8px; padding: 8px 10px; background: var(--alma-card, rgba(255,255,255,.03)); min-width: 0; }
-  .stat .k { font-size: 11px; color: var(--alma-muted-foreground, #999); }
-  .stat .v { font-size: 15px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
-  .stat .s { font-size: 11px; color: var(--alma-muted-foreground, #999); margin-top: 2px; overflow-wrap: anywhere; }
-  footer { border-top: 1px solid var(--alma-border, #333); padding: 10px 16px; display: flex; align-items: center; gap: 8px; background: var(--alma-background, #1e1e1e); }
-  .spacer { flex: 1; }
-  button.btn { border: 1px solid var(--alma-border, #3a3a3a); background: var(--alma-card, transparent); color: inherit; padding: 6px 14px; border-radius: 7px; cursor: pointer; font-size: 12.5px; font-family: inherit; }
-  button.btn:hover { background: var(--alma-accent, rgba(255,255,255,.06)); }
-  button.btn.primary { background: var(--alma-primary, #3b82f6); color: var(--alma-primary-foreground, #fff); border-color: transparent; font-weight: 600; }
-  button.btn.ghost { border-color: transparent; background: transparent; }
-  .empty { color: var(--alma-muted-foreground, #888); font-size: 12px; padding: 8px 10px; }
-  .err { color: var(--alma-destructive, #f87171); font-size: 12px; margin-bottom: 8px; }
-  .utable-wrap { border: 1px solid var(--alma-border, #333); border-radius: 8px; overflow: hidden; background: var(--alma-card, rgba(255,255,255,.03)); }
+  .field input[type=number] {
+    width: 60px; padding: 5px 8px; border-radius: 7px;
+    border: 1px solid var(--alma-border, #3a3a3f);
+    background: var(--alma-background, #1b1b1d);
+    color: var(--alma-foreground, #eee); font-size: 12px; font-family: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+  .field input[type=number]:focus { outline: none; border-color: var(--alma-primary, #3b82f6); }
+
+  .utable-wrap { border: 1px solid var(--alma-border, #2f2f33); border-radius: 10px; overflow: hidden; background: var(--alma-background, transparent); }
   table.utable { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
-  .utable th { text-align: left; font-weight: 500; color: var(--alma-muted-foreground, #999); font-size: 11px; padding: 7px 10px; border-bottom: 1px solid var(--alma-border, #333); }
-  .utable td { padding: 7px 10px; border-bottom: 1px solid var(--alma-border, #2a2a2a); }
+  .utable th { text-align: left; font-weight: 500; color: var(--alma-muted-foreground, #9a9ea6); font-size: 11px; padding: 8px 12px; border-bottom: 1px solid var(--alma-border, #2f2f33); }
+  .utable td { padding: 8px 12px; border-bottom: 1px solid var(--alma-border, #2a2a2e); }
   .utable th:not(:first-child), .utable td:not(:first-child) { text-align: right; }
   .utable tbody tr:last-child td { border-bottom: none; }
-  .utable tr.total td { font-weight: 600; border-top: 1px solid var(--alma-border, #333); }
-  .ctxrow { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--alma-muted-foreground, #999); font-variant-numeric: tabular-nums; }
-  .ctxbar { flex: 1; height: 6px; border-radius: 3px; background: rgba(128,128,128,.25); overflow: hidden; }
-  .ctxbar i { display: block; height: 100%; background: var(--alma-primary, #3b82f6); }
-  .small { font-size: 11px; color: var(--alma-muted-foreground, #888); margin-top: 6px; }
-  .ctxgrid { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 2px; margin-top: 10px; }
-  .ctxgrid .cell { height: 9px; border-radius: 2px; background: rgba(128,128,128,.28); box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
-  .ctxlegend { margin-top: 8px; border: 1px solid var(--alma-border, #333); border-radius: 8px; background: var(--alma-card, rgba(255,255,255,.03)); padding: 2px 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
-  .ctxlegend .lgrow { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--alma-border, #2a2a2a); }
+  .utable tr.total td { font-weight: 650; border-top: 1px solid var(--alma-border, #2f2f33); }
+
+  .ctxrow { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--alma-muted-foreground, #9a9ea6); font-variant-numeric: tabular-nums; }
+  .ctxbar { flex: 1; height: 6px; border-radius: 3px; background: rgba(128,128,128,.22); overflow: hidden; }
+  .ctxbar i { display: block; height: 100%; border-radius: 3px; background: var(--alma-primary, #3b82f6); }
+
+  .ctxgrid { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 3px; margin-top: 12px; }
+  .ctxgrid .cell { height: 10px; border-radius: 3px; background: rgba(128,128,128,.18); }
+  .ctxlegend {
+    margin-top: 10px; border: 1px solid var(--alma-border, #2f2f33); border-radius: 10px;
+    background: var(--alma-background, transparent); padding: 2px 12px; font-size: 12px; font-variant-numeric: tabular-nums;
+  }
+  .ctxlegend .lgrow { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--alma-border, #2a2a2e); }
   .ctxlegend .lgrow:last-child { border-bottom: none; }
-  .ctxlegend .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; }
-  .ctxlegend .lgname { flex: 1; color: var(--alma-muted-foreground, #999); }
-  .ctxlegend .lgtok { color: var(--alma-muted-foreground, #999); }
+  .ctxlegend .sw { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .ctxlegend .lgname { flex: 1; color: var(--alma-muted-foreground, #9a9ea6); }
+  .ctxlegend .lgtok { color: var(--alma-muted-foreground, #9a9ea6); min-width: 48px; text-align: right; }
+
+  .small { font-size: 11px; color: var(--alma-muted-foreground, #8b8f96); margin-top: 8px; }
+  .empty { color: var(--alma-muted-foreground, #8b8f96); font-size: 12px; padding: 10px 12px; }
+  .err { color: var(--alma-destructive, #f87171); font-size: 12px; margin-bottom: 10px; }
+
+  footer {
+    border-top: 1px solid var(--alma-border, #2f2f33); padding: 12px 16px;
+    display: flex; align-items: center; gap: 8px;
+    background: var(--alma-background, #1b1b1d);
+  }
+  .spacer { flex: 1; }
+  button.btn {
+    border: 1px solid var(--alma-border, #3a3a3f); background: var(--alma-card, transparent);
+    color: var(--alma-foreground, #e6e6e6); padding: 7px 16px; border-radius: 9px;
+    cursor: pointer; font-size: 12.5px; font-weight: 500;
+  }
+  button.btn:hover { background: var(--alma-accent, rgba(255,255,255,.06)); }
+  button.btn.primary { background: var(--alma-primary, #3b82f6); color: var(--alma-primary-foreground, #fff); border-color: transparent; font-weight: 600; }
+  button.btn.primary:hover { opacity: .92; }
+  button.btn.ghost { border-color: transparent; background: transparent; color: var(--alma-muted-foreground, #9a9ea6); }
+  button.btn.ghost:hover { color: var(--alma-foreground, #e6e6e6); background: var(--alma-accent, rgba(255,255,255,.05)); }
 </style>
 </head>
 <body>
