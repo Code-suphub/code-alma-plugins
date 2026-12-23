@@ -142,10 +142,12 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     let selectedProviders: string[] = [];
     let selectedWindows: string[] = [];
     let barProviders: string[] = [];
+    let providerWindows: Record<string, string[]> = {};
     try {
         selectedProviders = (await storage.local.get<string[]>('selectedProviders')) ?? [];
         selectedWindows = (await storage.local.get<string[]>('selectedWindows')) ?? [];
         barProviders = (await storage.local.get<string[]>('barProviders')) ?? [];
+        providerWindows = (await storage.local.get<Record<string, string[]>>('providerWindows')) ?? {};
     } catch (e) {
         logger.warn(`load selection failed: ${e}`);
     }
@@ -284,9 +286,11 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         const map = new Map<string, ProviderSummary>();
         for (const row of rows) {
             if (onlyProviders.length && !onlyProviders.includes(row.provider)) continue;
+            const pw = providerWindows[row.provider];
             const ws = (row.windows ?? [])
                 .filter((w) => typeof w.remaining === 'number')
-                .filter((w) => !onlyWindows.length || onlyWindows.includes(w.name));
+                .filter((w) => !onlyWindows.length || onlyWindows.includes(w.name))
+                .filter((w) => !pw || !pw.length || pw.includes(w.name));
             if (!ws.length) {
                 // 只有余额的 provider（kind: balance，无 windows）：bilibili / fuckrobot / openai 等
                 if (row.balance && !map.has(row.provider)) {
@@ -1169,6 +1173,18 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             }
             return { bal, pct };
         };
+        const winsOf = (prov: string) => {
+            const seen = new Map<string, number | null>();
+            for (const r of quotas) {
+                if (r.provider !== prov) continue;
+                for (const w of r.windows ?? []) {
+                    if (typeof w.remaining !== 'number') continue;
+                    const prev = seen.get(w.name);
+                    seen.set(w.name, prev === undefined || prev === null ? w.remaining : Math.min(prev, w.remaining));
+                }
+            }
+            return [...seen.entries()].map(([name, pct]) => ({ name, pct }));
+        };
         const wPct = (n: string): number | null => {
             let pct: number | null = null;
             for (const r of quotas) for (const w of r.windows ?? []) {
@@ -1205,11 +1221,21 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             error: quotaError || null,
             providers: names.map((n) => {
                 const i = pInfo(n);
-                return i.pct !== null ? { name: n, pct: i.pct } : { name: n, bal: i.bal ?? '' };
+                const wins = winsOf(n);
+                return i.pct !== null ? { name: n, pct: i.pct, windows: wins } : { name: n, bal: i.bal ?? '', windows: wins };
             }),
             windows: wnames.map((n) => ({ name: n, pct: wPct(n) })),
             selectedProviders: selP0.length ? selP0 : names.slice(),
             selectedWindows: selW0.length ? selW0 : wnames.slice(),
+            providerWindows: (() => {
+                const out: Record<string, string[]> = {};
+                for (const n of names) {
+                    const pw = providerWindows[n];
+                    const allW = winsOf(n).map((w) => w.name);
+                    if (pw && pw.length && pw.length < allW.length) out[n] = pw.filter((x) => allW.includes(x));
+                }
+                return out;
+            })(),
             layouts: LAYOUTS.map((l) => ({ id: l.id, label: l.label })),
             layout: layoutNow(),
             autoApprove,
@@ -1240,16 +1266,51 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         const names = [...new Set(quotas.map((r) => r.provider))].sort();
         const wnames = [...new Set(quotas.flatMap((r) => (r.windows ?? []).map((w) => w.name)))].sort();
         let nextP: string[] = Array.isArray(msg.providers) ? msg.providers.filter((x: any) => typeof x === 'string') : [];
-        let nextW: string[] = Array.isArray(msg.windows) ? msg.windows.filter((x: any) => typeof x === 'string') : [];
         if (nextP.length >= names.length) nextP = [];
-        if (nextW.length >= wnames.length) nextW = [];
         selectedProviders = nextP;
-        selectedWindows = nextW;
         try {
             await storage.local.set('selectedProviders', selectedProviders);
-            await storage.local.set('selectedWindows', selectedWindows);
         } catch (e) {
             logger.warn(`save selection failed: ${e}`);
+        }
+        if (Array.isArray(msg.windows)) {
+            let nextW: string[] = msg.windows.filter((x: any) => typeof x === 'string');
+            if (nextW.length >= wnames.length) nextW = [];
+            selectedWindows = nextW;
+            try {
+                await storage.local.set('selectedWindows', selectedWindows);
+            } catch (e) {
+                logger.warn(`save windows failed: ${e}`);
+            }
+        }
+        // per-provider window selection
+        const winAll: Record<string, string[]> = {};
+        for (const r of quotas) {
+            if (!r.provider) continue;
+            const arr = winAll[r.provider] ?? (winAll[r.provider] = []);
+            for (const w of r.windows ?? []) {
+                if (typeof w.remaining === 'number' && !arr.includes(w.name)) arr.push(w.name);
+            }
+        }
+        const nextPW: Record<string, string[]> = {};
+        if (msg.providerWindows && typeof msg.providerWindows === 'object') {
+            for (const prov of Object.keys(msg.providerWindows)) {
+                const raw = msg.providerWindows[prov];
+                const sel: string[] = Array.isArray(raw) ? raw.filter((x: any) => typeof x === 'string') : [];
+                const allW = winAll[prov] ?? [];
+                if (sel.length && sel.length < allW.length) {
+                    const kept = sel.filter((x) => allW.includes(x));
+                    if (kept.length) nextPW[prov] = kept;
+                }
+            }
+        }
+        if (JSON.stringify(nextPW) !== JSON.stringify(providerWindows)) {
+            providerWindows = nextPW;
+            try {
+                await storage.local.set('providerWindows', providerWindows);
+            } catch (e) {
+                logger.warn(`save providerWindows failed: ${e}`);
+            }
         }
         if (typeof msg.layout === 'string') {
             const lay = LAYOUTS.find((l) => l.id === msg.layout);
@@ -1445,6 +1506,12 @@ const PANEL_HTML = `<!doctype html>
   label.row input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--alma-primary, #6ea8fe); margin: 0; cursor: pointer; flex: none; }
   label.row .name { flex: 1; font-size: 12.5px; }
   label.row .val { color: var(--alma-muted-foreground, #9a9ea6); display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; font-size: 12px; }
+  .pv { border-bottom: 1px solid var(--alma-border, #2a2a2e); }
+  .pv:last-child { border-bottom: none; }
+  .pv > label.row { border-bottom: none; }
+  .subrows { padding: 0 12px 8px 32px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .subrows label { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--alma-muted-foreground, #9a9ea6); cursor: pointer; }
+  .subrows input[type=checkbox] { width: 13px; height: 13px; accent-color: var(--alma-primary, #6ea8fe); margin: 0; cursor: pointer; }
   .bar { width: 44px; height: 5px; border-radius: 3px; background: rgba(128,128,128,.22); display: inline-block; overflow: hidden; }
   .bar i { display: block; height: 100%; border-radius: 3px; }
 
@@ -1530,13 +1597,9 @@ const PANEL_HTML = `<!doctype html>
 
   <div class="pane" id="pane-quota">
     <section id="sec-provider">
-      <div class="sec-head"><h2>显示的 Provider</h2><button type="button" class="link" id="allProviders">全选</button></div>
-      <p class="hint" style="margin:0 0 8px">勾选要显示的项；全勾或全不勾 = 全部</p>
+      <div class="sec-head"><h2>显示的 Provider 与额度窗口</h2><button type="button" class="link" id="allProviders">全选</button></div>
+      <p class="hint" style="margin:0 0 8px">勾选要显示的 provider；每个 provider 下面小字是它自己的额度窗口，可单独勾选（全勾或全不勾 = 该 provider 全部窗口）</p>
       <div class="list" id="providers"></div>
-    </section>
-    <section id="sec-window">
-      <div class="sec-head"><h2>额度窗口</h2><button type="button" class="link" id="allWindows">全选</button></div>
-      <div class="list" id="windows"></div>
     </section>
   </div>
 
@@ -1596,7 +1659,7 @@ const PANEL_HTML = `<!doctype html>
     { key: 'showPermission', name: '权限' }
   ];
   var draft = {
-    providers: {}, windows: {}, layout: 'v1', autoApprove: null,
+    providers: {}, providerWindows: {}, layout: 'v1', autoApprove: null,
     showTps: true, showUsage: true, showQuota: true, showPermission: true,
     barProviders: {}, decimals: 1, costDecimals: 4, tab: 'quota'
   };
@@ -1655,7 +1718,6 @@ const PANEL_HTML = `<!doctype html>
   function updateAllLabel() {
     if (!state) return;
     byId('allProviders').textContent = allOf(state.providers || [], draft.providers) ? '清空' : '全选';
-    byId('allWindows').textContent = allOf(state.windows || [], draft.windows) ? '清空' : '全选';
   }
 
   function renderTabs() {
@@ -1678,20 +1740,34 @@ const PANEL_HTML = `<!doctype html>
     var pl = byId('providers'); pl.replaceChildren();
     var ps = state.providers || [];
     ps.forEach(function (it) {
-      pl.appendChild(row(it, !!draft.providers[it.name], function (on) {
+      var wrap = document.createElement('div'); wrap.className = 'pv';
+      wrap.appendChild(row(it, !!draft.providers[it.name], function (on) {
         draft.providers[it.name] = on; updateAllLabel();
       }));
+      var wins = it.windows || [];
+      if (wins.length) {
+        var sub = document.createElement('div'); sub.className = 'subrows';
+        if (!draft.providerWindows[it.name]) {
+          draft.providerWindows[it.name] = {};
+          wins.forEach(function (w) { draft.providerWindows[it.name][w.name] = true; });
+        }
+        wins.forEach(function (w) {
+          var lab = document.createElement('label');
+          var cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.checked = !!draft.providerWindows[it.name][w.name];
+          cb.addEventListener('change', function () {
+            draft.providerWindows[it.name][w.name] = cb.checked;
+          });
+          var t = document.createElement('span');
+          t.textContent = w.name + (typeof w.pct === 'number' ? ' · ' + Math.round(w.pct) + '%' : '');
+          lab.appendChild(cb); lab.appendChild(t); sub.appendChild(lab);
+        });
+        wrap.appendChild(sub);
+      }
+      pl.appendChild(wrap);
     });
     if (!ps.length) { var e1 = document.createElement('div'); e1.className = 'empty'; e1.textContent = '暂无 Provider 数据'; pl.appendChild(e1); }
-
-    var wl = byId('windows'); wl.replaceChildren();
-    var ws = state.windows || [];
-    ws.forEach(function (it) {
-      wl.appendChild(row(it, !!draft.windows[it.name], function (on) {
-        draft.windows[it.name] = on; updateAllLabel();
-      }));
-    });
-    if (!ws.length) { var e2 = document.createElement('div'); e2.className = 'empty'; e2.textContent = '暂无窗口数据'; wl.appendChild(e2); }
 
     var sl = byId('showItems'); sl.replaceChildren();
     SHOW_KEYS.forEach(function (sk) {
@@ -1801,19 +1877,20 @@ const PANEL_HTML = `<!doctype html>
     (state.providers || []).forEach(function (it) { draft.providers[it.name] = target; });
     render();
   });
-  byId('allWindows').addEventListener('click', function () {
-    if (!state) return;
-    var target = !allOf(state.windows || [], draft.windows);
-    (state.windows || []).forEach(function (it) { draft.windows[it.name] = target; });
-    render();
-  });
   byId('cancel').addEventListener('click', function () { post({ type: 'close' }); });
   byId('done').addEventListener('click', function () {
     if (!state) return;
     var ps = (state.providers || []).filter(function (it) { return !!draft.providers[it.name]; }).map(function (it) { return it.name; });
-    var ws = (state.windows || []).filter(function (it) { return !!draft.windows[it.name]; }).map(function (it) { return it.name; });
+    var pw = {};
+    (state.providers || []).forEach(function (it) {
+      var wins = it.windows || [];
+      if (!wins.length) return;
+      var map = draft.providerWindows[it.name] || {};
+      var sel = wins.filter(function (w) { return !!map[w.name]; }).map(function (w) { return w.name; });
+      if (sel.length && sel.length < wins.length) pw[it.name] = sel;
+    });
     post({
-      type: 'save', providers: ps, windows: ws, layout: draft.layout, autoApprove: draft.autoApprove,
+      type: 'save', providers: ps, providerWindows: pw, layout: draft.layout, autoApprove: draft.autoApprove,
       showTps: !!draft.showTps, showUsage: !!draft.showUsage, showQuota: !!draft.showQuota, showPermission: !!draft.showPermission,
       barProviders: (state.providers || []).filter(function (it) { return !!draft.barProviders[it.name]; }).map(function (it) { return it.name; }),
       decimals: Number(draft.decimals), costDecimals: Number(draft.costDecimals)
@@ -1831,11 +1908,19 @@ const PANEL_HTML = `<!doctype html>
     if (!msg || msg.type !== 'state') return;
     state = msg;
     draft.providers = {};
-    draft.windows = {};
+    draft.providerWindows = {};
     var selP = msg.selectedProviders || [];
-    var selW = msg.selectedWindows || [];
     (msg.providers || []).forEach(function (it) { draft.providers[it.name] = selP.indexOf(it.name) >= 0; });
-    (msg.windows || []).forEach(function (it) { draft.windows[it.name] = selW.indexOf(it.name) >= 0; });
+    var pwm = msg.providerWindows || {};
+    (msg.providers || []).forEach(function (it) {
+      var wins = it.windows || [];
+      if (!wins.length) return;
+      var sel = pwm[it.name];
+      draft.providerWindows[it.name] = {};
+      wins.forEach(function (w) {
+        draft.providerWindows[it.name][w.name] = !sel || sel.indexOf(w.name) >= 0;
+      });
+    });
     draft.layout = msg.layout || 'v1';
     draft.autoApprove = msg.autoApprove;
     draft.showTps = msg.showTps !== false;
