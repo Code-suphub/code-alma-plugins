@@ -399,8 +399,14 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             ['缓存', cFmt(u.cachedInputTokens), price(pr?.cacheRead), costFmt(c.cacheReadCost)],
             ['合计', cFmt(u.totalTokens), '', `${costFmt(c.totalCost)}${est ? '（估）' : ''}`],
         ];
+        const padEndW = (str: string, w: number) => str + ' '.repeat(Math.max(0, w - dispWidth(str)));
+        const padStartW = (str: string, w: number) => ' '.repeat(Math.max(0, w - dispWidth(str))) + str;
+        const w0 = Math.max(...rows.map((r) => dispWidth(r[0])));
+        const w1 = Math.max(...rows.map((r) => dispWidth(r[1])));
+        const w2 = Math.max(...rows.map((r) => dispWidth(r[2])));
+        const w3 = Math.max(...rows.map((r) => dispWidth(r[3])));
         for (const r of rows) {
-            lines.push(`${padR(r[0], 4)} ${padR(r[1], 8)} ${padR(r[2], 9)} ${r[3]}`.trimEnd());
+            lines.push(`${padEndW(r[0], w0)}  ${padStartW(r[1], w1)}  ${padStartW(r[2], w2)}  ${padStartW(r[3], w3)}`);
         }
         lines.push(SEP);
         lines.push(`${u.messageCount} 条消息${est ? ` · 无官方定价，按 $${FALLBACK_PER_M}/1M 估算` : ''}`);
