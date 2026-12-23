@@ -371,6 +371,70 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         return `权限: ${autoApprove ? '自动' : '询问'}（${tail}）`;
     };
 
+    const CTX_STYLE: Record<string, { label: string; emoji: string; color: string }> = {
+        tools: { label: '工具', emoji: '🟦', color: '#3b82f6' },
+        skills: { label: '技能', emoji: '🟩', color: '#22c55e' },
+        mcp: { label: 'MCP', emoji: '🟧', color: '#f59e0b' },
+        rest: { label: '系统+对话', emoji: '🟪', color: '#a855f7' },
+        free: { label: '空闲', emoji: '⬛', color: 'rgba(128,128,128,.28)' },
+    };
+    const CTX_CELLS = 100;
+    const buildCtxComp = (u: UsageTotals, cells = CTX_CELLS) => {
+        const win = u.contextWindow ?? 0;
+        if (!win) return null;
+        const used = Math.max(0, u.contextTokens ?? 0);
+        const b: any = (u as any).breakdown;
+        const segs: { key: string; tokens: number; count: number; servers: string[] }[] = b
+            ? [
+                  { key: 'tools', tokens: b.tools, count: b.toolsCount, servers: [] },
+                  { key: 'skills', tokens: b.skills, count: b.skillCount, servers: [] },
+                  { key: 'mcp', tokens: b.mcp, count: b.mcpCount, servers: b.mcpServers ?? [] },
+                  { key: 'rest', tokens: b.rest, count: 0, servers: [] },
+              ]
+            : [{ key: 'rest', tokens: used, count: 0, servers: [] }];
+        const free = Math.max(0, win - segs.reduce((a, sg) => a + sg.tokens, 0));
+        const all = [...segs, { key: 'free', tokens: free, count: 0, servers: [] as string[] }];
+        const total = all.reduce((a, sg) => a + sg.tokens, 0) || 1;
+        const n = cells;
+        const rawCounts = all.map((sg) => (sg.tokens / total) * n);
+        const counts = rawCounts.map((v) => Math.floor(v));
+        let rem = n - counts.reduce((a, c) => a + c, 0);
+        const order = rawCounts
+            .map((v, i) => ({ i, frac: v - Math.floor(v) }))
+            .sort((a, b) => b.frac - a.frac);
+        for (const o of order) {
+            if (rem <= 0) break;
+            counts[o.i]++;
+            rem--;
+        }
+        // 每个非空分类至少占 1 格（从空闲/最大者借）
+        for (let i = 0; i < all.length - 1; i++) {
+            if (all[i].tokens > 0 && counts[i] === 0) {
+                let donor = all.length - 1;
+                if (counts[donor] <= 0) donor = counts.indexOf(Math.max(...counts));
+                if (donor !== i && counts[donor] > 1) {
+                    counts[donor]--;
+                    counts[i]++;
+                }
+            }
+        }
+        const grid: string[] = [];
+        for (let i = 0; i < all.length; i++) for (let j = 0; j < counts[i]; j++) grid.push(all[i].key);
+        const items = all
+            .filter((sg) => sg.tokens > 0)
+            .map((sg) => ({
+                key: sg.key,
+                label: CTX_STYLE[sg.key].label,
+                emoji: CTX_STYLE[sg.key].emoji,
+                color: CTX_STYLE[sg.key].color,
+                tokens: sg.tokens,
+                count: sg.count,
+                servers: sg.servers,
+                pct: Math.round((sg.tokens / win) * 1000) / 10,
+            }));
+        return { cells, grid, items };
+    };
+
     const usageTooltip = (): string => {
         const u = activeUsage();
         if (!u) return '用量: 还没有数据（发一条消息后更新）';
@@ -384,12 +448,21 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         if (u.contextPercent !== null && u.contextWindow) {
             lines.push(`上下文 ${u.contextPercent.toFixed(1)}% · ${cFmt(u.contextTokens ?? 0)} / ${cFmt(u.contextWindow)}`);
         }
-        const b: any = (u as any).breakdown;
-        if (b) {
-            lines.push(`  工具 ≈${fmtCompact(b.tools, numDec())}（${b.toolsCount} 个）`);
-            lines.push(`  技能 ≈${fmtCompact(b.skills, numDec())}（${b.skillCount} 个）`);
-            lines.push(`  MCP ≈${fmtCompact(b.mcp, numDec())}（${b.mcpCount} 个${b.mcpServers && b.mcpServers.length ? ` · ${b.mcpServers.join(', ')}` : ''}）`);
-            lines.push(`  系统+对话 ≈${fmtCompact(b.rest, numDec())}`);
+        const comp = buildCtxComp(u, 40);
+        if (comp) {
+            const perRow = 10;
+            for (let i = 0; i < comp.grid.length; i += perRow) {
+                lines.push(comp.grid.slice(i, i + perRow).map((k: string) => CTX_STYLE[k].emoji).join(''));
+            }
+            for (const it of comp.items as any[]) {
+                const extra =
+                    it.key === 'free'
+                        ? ''
+                        : it.count > 0
+                        ? ` · ${it.count} 个${it.servers && it.servers.length ? ` ${it.servers.join(', ')}` : ''}`
+                        : '';
+                lines.push(`${it.emoji} ${it.label} ≈${fmtCompact(it.tokens, numDec())} · ${it.pct}%${extra}`);
+            }
         }
         lines.push(SEP);
         const rows: [string, string, string, string][] = [
@@ -410,7 +483,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         }
         lines.push(SEP);
         lines.push(`${u.messageCount} 条消息${est ? ` · 无官方定价，按 $${FALLBACK_PER_M}/1M 估算` : ''}`);
-        return fitLines(lines);
+        return fitLines(lines, 40);
     };
 
     const trunc = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
@@ -1101,6 +1174,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                 estimated: !pr,
                 fallbackPerM: FALLBACK_PER_M,
                 breakdown: (u as any).breakdown ?? null,
+                comp: buildCtxComp(u),
             };
         }
         return {
@@ -1337,10 +1411,14 @@ const PANEL_HTML = `<!doctype html>
   .ctxbar { flex: 1; height: 6px; border-radius: 3px; background: rgba(128,128,128,.25); overflow: hidden; }
   .ctxbar i { display: block; height: 100%; background: var(--alma-primary, #3b82f6); }
   .small { font-size: 11px; color: var(--alma-muted-foreground, #888); margin-top: 6px; }
-  .ctxbreak { margin-top: 8px; border: 1px solid var(--alma-border, #333); border-radius: 8px; background: var(--alma-card, rgba(255,255,255,.03)); padding: 2px 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
-  .ctxbreak .cbrow { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--alma-border, #2a2a2a); }
-  .ctxbreak .cbrow:last-child { border-bottom: none; }
-  .ctxbreak .cbrow .cbk { color: var(--alma-muted-foreground, #999); }
+  .ctxgrid { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 2px; margin-top: 10px; }
+  .ctxgrid .cell { height: 9px; border-radius: 2px; background: rgba(128,128,128,.28); box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
+  .ctxlegend { margin-top: 8px; border: 1px solid var(--alma-border, #333); border-radius: 8px; background: var(--alma-card, rgba(255,255,255,.03)); padding: 2px 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .ctxlegend .lgrow { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--alma-border, #2a2a2a); }
+  .ctxlegend .lgrow:last-child { border-bottom: none; }
+  .ctxlegend .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+  .ctxlegend .lgname { flex: 1; color: var(--alma-muted-foreground, #999); }
+  .ctxlegend .lgtok { color: var(--alma-muted-foreground, #999); }
 </style>
 </head>
 <body>
@@ -1574,25 +1652,34 @@ const PANEL_HTML = `<!doctype html>
         var ci = document.createElement('i'); ci.style.width = Math.max(0, Math.min(100, ud.contextPercent)) + '%';
         cb.appendChild(ci); cr.appendChild(ct); cr.appendChild(cb); us.appendChild(cr);
       }
-      if (ud.breakdown) {
+      if (ud.comp && ud.comp.grid) {
         function fmtTok(v) {
           if (v >= 1000000) return (Math.floor(v / 100000) / 10) + 'M';
           if (v >= 1000) return (Math.floor(v / 100) / 10) + 'K';
           return String(v);
         }
-        var bd = ud.breakdown;
-        var bw = document.createElement('div'); bw.className = 'ctxbreak';
-        function addCb(label, right) {
-          var row = document.createElement('div'); row.className = 'cbrow';
-          var k = document.createElement('span'); k.className = 'cbk'; k.textContent = label;
-          var v = document.createElement('span'); v.textContent = right;
-          row.appendChild(k); row.appendChild(v); bw.appendChild(row);
-        }
-        addCb('工具（' + bd.toolsCount + ' 个）', '≈' + fmtTok(bd.tools));
-        addCb('技能（' + bd.skillCount + ' 个）', '≈' + fmtTok(bd.skills));
-        addCb('MCP（' + bd.mcpCount + ' 个' + (bd.mcpServers && bd.mcpServers.length ? ' · ' + bd.mcpServers.join(', ') : '') + '）', '≈' + fmtTok(bd.mcp));
-        addCb('系统提示词 + 对话', '≈' + fmtTok(bd.rest));
-        us.appendChild(bw);
+        var cp = ud.comp;
+        var grid = document.createElement('div'); grid.className = 'ctxgrid';
+        cp.grid.forEach(function (k) {
+          var c = document.createElement('div'); c.className = 'cell'; c.setAttribute('data-k', k);
+          var st = null;
+          (cp.items || []).forEach(function (it) { if (it.key === k) st = it; });
+          if (st) c.style.background = st.color;
+          grid.appendChild(c);
+        });
+        us.appendChild(grid);
+        var lg = document.createElement('div'); lg.className = 'ctxlegend';
+        (cp.items || []).forEach(function (it) {
+          var row = document.createElement('div'); row.className = 'lgrow';
+          var sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = it.color;
+          var nm = document.createElement('span'); nm.className = 'lgname';
+          nm.textContent = it.label + (it.count > 0 ? ' · ' + it.count + ' 个' + (it.servers && it.servers.length ? ' ' + it.servers.join(', ') : '') : '');
+          var tk = document.createElement('span'); tk.className = 'lgtok'; tk.textContent = '≈' + fmtTok(it.tokens);
+          var pc = document.createElement('span'); pc.className = 'lgtok'; pc.textContent = it.pct + '%';
+          row.appendChild(sw); row.appendChild(nm); row.appendChild(tk); row.appendChild(pc);
+          lg.appendChild(row);
+        });
+        us.appendChild(lg);
       }
       var ms = document.createElement('div'); ms.className = 'small'; ms.textContent = ud.messages + ' 条消息'; us.appendChild(ms);
       if (ud.estimated) {
