@@ -490,7 +490,13 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     };
 
     // ── render ─────────────────────────────────────────────
-    let itemsShown = false;
+    const visMap = new WeakMap<any, boolean>();
+    const setVis = (it: any, on: boolean) => {
+        if (visMap.get(it) === on) return;
+        visMap.set(it, on);
+        try { on ? it.show() : it.hide(); } catch {}
+    };
+    const showFlag = (key: string): boolean => settings.get<boolean>(`magpieStatus.${key}`, true) !== false;
 
     const applyItem = (it: any, text: string, tooltip: string) => {
         if (it.text !== text) it.text = text;
@@ -507,15 +513,16 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         if (quotaError) {
             quotaText = '额度 离线';
         } else if (summaries.length) {
-            const max = Math.max(0, settings.get<number>('magpieStatus.maxProviders', 2));
-            const shown = summaries
-                .slice(0, max)
-                .map((sm) =>
+            const maxRaw = Number(settings.get<number>('magpieStatus.maxProviders', 2));
+            const max = Math.max(0, Math.min(8, Number.isFinite(maxRaw) ? Math.round(maxRaw) : 2));
+            const shown = max > 0
+                ? summaries.slice(0, max).map((sm) =>
                     sm.remaining === null
                         ? `${shortName(sm.provider)} ${sm.balance ?? ''}`.trim()
                         : `${shortName(sm.provider)} ${Math.round(sm.remaining)}%`
-                );
-            quotaText = `额度 ${shown.join(' · ')}`;
+                )
+                : [];
+            quotaText = shown.length ? `额度 ${shown.join(' · ')}` : '额度';
         }
         applyItem(items.quota, quotaText, quotaTooltip());
 
@@ -531,13 +538,10 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         }
         applyItem(items.ctx, usageText, usageTooltip());
 
-        if (!itemsShown) {
-            items.tps.show();
-            items.quota.show();
-            items.perm.show();
-            items.ctx.show();
-            itemsShown = true;
-        }
+        setVis(items.tps, showFlag('showTps'));
+        setVis(items.quota, showFlag('showQuota'));
+        setVis(items.perm, showFlag('showPermission'));
+        setVis(items.ctx, showFlag('showUsage'));
     };
 
     // ── data loading ───────────────────────────────────────
@@ -1024,6 +1028,13 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             layouts: LAYOUTS.map((l) => ({ id: l.id, label: l.label })),
             layout: layoutNow(),
             autoApprove,
+            showTps: showFlag('showTps'),
+            showUsage: showFlag('showUsage'),
+            showQuota: showFlag('showQuota'),
+            showPermission: showFlag('showPermission'),
+            maxProviders: Math.max(0, Math.min(8, Math.round(Number(settings.get<number>('magpieStatus.maxProviders', 2)) || 0))),
+            decimals: numDec(),
+            costDecimals: costDec(),
             usage,
         };
     };
@@ -1066,6 +1077,28 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         }
         if (typeof msg.autoApprove === 'boolean' && msg.autoApprove !== autoApprove) {
             await setAutoApprove(msg.autoApprove);
+        }
+        const upd = async (key: string, val: any) => {
+            try {
+                await (settings as any).update(key, val);
+            } catch (e) {
+                logger.warn(`setting ${key} save failed: ${e}`);
+            }
+        };
+        for (const k of ['showTps', 'showUsage', 'showQuota', 'showPermission']) {
+            if (typeof msg[k] === 'boolean' && msg[k] !== showFlag(k)) await upd(`magpieStatus.${k}`, msg[k]);
+        }
+        if (typeof msg.maxProviders === 'number' && Number.isFinite(msg.maxProviders)) {
+            const v = Math.max(0, Math.min(8, Math.round(msg.maxProviders)));
+            if (v !== Math.round(Number(settings.get<number>('magpieStatus.maxProviders', 2)) || 0)) await upd('magpieStatus.maxProviders', v);
+        }
+        if (typeof msg.decimals === 'number' && Number.isFinite(msg.decimals)) {
+            const v = Math.max(0, Math.min(4, Math.round(msg.decimals)));
+            if (v !== numDec()) await upd('magpieStatus.decimals', v);
+        }
+        if (typeof msg.costDecimals === 'number' && Number.isFinite(msg.costDecimals)) {
+            const v = Math.max(0, Math.min(6, Math.round(msg.costDecimals)));
+            if (v !== costDec()) await upd('magpieStatus.costDecimals', v);
         }
         summaries = summarize(quotas);
         refreshItems();
@@ -1118,7 +1151,6 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         if (alignNow() !== items.alignment) {
             try { items.tps.dispose(); items.quota.dispose(); items.perm.dispose(); items.ctx.dispose(); } catch {}
             items = buildItems();
-            itemsShown = false;
         }
         refreshItems();
     });
@@ -1167,10 +1199,15 @@ const PANEL_HTML = `<!doctype html>
   header .meta { color: var(--alma-muted-foreground, #888); font-size: 11px; margin-left: auto; font-variant-numeric: tabular-nums; }
   header button.icon { background: transparent; border: 1px solid var(--alma-border, #333); color: inherit; border-radius: 6px; padding: 3px 8px; cursor: pointer; font-size: 13px; }
   header button.icon:hover { background: var(--alma-accent, rgba(255,255,255,.06)); }
-  main { flex: 1; overflow-y: auto; padding: 6px 16px 16px; }
+  .tabs { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--alma-border, #333); }
+  .tabs button { background: transparent; border: none; color: var(--alma-muted-foreground, #999); padding: 7px 10px; font-size: 12.5px; cursor: pointer; border-bottom: 2px solid transparent; font-family: inherit; }
+  .tabs button:hover { color: var(--alma-foreground, #e5e5e5); }
+  .tabs button.on { color: var(--alma-foreground, #e5e5e5); border-bottom-color: var(--alma-primary, #3b82f6); font-weight: 600; }
+  main { flex: 1; overflow-y: auto; padding: 12px 16px 16px; }
   section { margin-bottom: 18px; }
-  section h2 { font-size: 12px; font-weight: 600; color: var(--alma-muted-foreground, #999); margin: 0 0 4px; }
-  .hint { font-size: 11px; color: var(--alma-muted-foreground, #888); margin: 0 0 6px; }
+  section:last-child { margin-bottom: 0; }
+  section h2 { font-size: 12px; font-weight: 600; color: var(--alma-muted-foreground, #999); margin: 0 0 6px; }
+  .hint { font-size: 11px; color: var(--alma-muted-foreground, #888); margin: 5px 0 0; }
   .list { border: 1px solid var(--alma-border, #333); border-radius: 8px; overflow: hidden; background: var(--alma-card, rgba(255,255,255,.03)); }
   label.row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; cursor: pointer; border-bottom: 1px solid var(--alma-border, #2a2a2a); }
   label.row:last-child { border-bottom: none; }
@@ -1184,6 +1221,9 @@ const PANEL_HTML = `<!doctype html>
   .chip { border: 1px solid var(--alma-border, #3a3a3a); background: var(--alma-card, transparent); color: inherit; padding: 5px 12px; border-radius: 999px; cursor: pointer; font-size: 12px; font-family: inherit; }
   .chip:hover { background: var(--alma-accent, rgba(255,255,255,.06)); }
   .chip.on { background: var(--alma-primary, #3b82f6); color: var(--alma-primary-foreground, #fff); border-color: transparent; }
+  .field { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--alma-muted-foreground, #999); }
+  .field + .field { margin-top: 8px; }
+  .field input[type=number] { width: 60px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--alma-border, #3a3a3a); background: var(--alma-card, #1a1a1a); color: var(--alma-foreground, #eee); font-size: 12px; font-family: inherit; }
   .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .stat { border: 1px solid var(--alma-border, #333); border-radius: 8px; padding: 8px 10px; background: var(--alma-card, rgba(255,255,255,.03)); min-width: 0; }
   .stat .k { font-size: 11px; color: var(--alma-muted-foreground, #999); }
@@ -1194,6 +1234,7 @@ const PANEL_HTML = `<!doctype html>
   button.btn { border: 1px solid var(--alma-border, #3a3a3a); background: var(--alma-card, transparent); color: inherit; padding: 6px 14px; border-radius: 7px; cursor: pointer; font-size: 12.5px; font-family: inherit; }
   button.btn:hover { background: var(--alma-accent, rgba(255,255,255,.06)); }
   button.btn.primary { background: var(--alma-primary, #3b82f6); color: var(--alma-primary-foreground, #fff); border-color: transparent; font-weight: 600; }
+  button.btn.ghost { border-color: transparent; background: transparent; }
   .empty { color: var(--alma-muted-foreground, #888); font-size: 12px; padding: 8px 10px; }
   .err { color: var(--alma-destructive, #f87171); font-size: 12px; margin-bottom: 8px; }
 </style>
@@ -1204,35 +1245,72 @@ const PANEL_HTML = `<!doctype html>
   <span class="meta" id="meta"></span>
   <button class="icon" id="refresh" title="刷新额度">⟳</button>
 </header>
+<nav class="tabs" id="tabs">
+  <button data-tab="quota">额度</button>
+  <button data-tab="display">展示</button>
+  <button data-tab="permission">权限</button>
+  <button data-tab="usage">用量</button>
+</nav>
 <main>
   <div class="err" id="err" style="display:none"></div>
-  <section id="sec-quota">
-    <section id="sec-provider" style="margin-bottom:14px">
+
+  <div class="pane" id="pane-quota">
+    <section id="sec-provider">
       <h2>显示的 Provider</h2>
-      <p class="hint">勾选要显示的项；全勾或全不勾 = 全部</p>
+      <p class="hint" style="margin:0 0 6px">勾选要显示的项；全勾或全不勾 = 全部</p>
       <div class="list" id="providers"></div>
     </section>
-    <section id="sec-window" style="margin-bottom:0">
+    <section id="sec-window">
       <h2>额度窗口</h2>
       <div class="list" id="windows"></div>
     </section>
-  </section>
-  <section>
-    <h2>布局风格</h2>
-    <div class="chips" id="layouts"></div>
-  </section>
-  <section id="sec-permission">
-    <h2>工具权限</h2>
-    <p class="hint">自动同意 = 工具请求不弹确认直接执行</p>
-    <div class="chips" id="perm"></div>
-  </section>
-  <section id="sec-usage">
-    <h2>本线程用量</h2>
-    <div class="stats" id="usage"></div>
-  </section>
+  </div>
+
+  <div class="pane" id="pane-display" style="display:none">
+    <section>
+      <h2>状态栏显示项</h2>
+      <div class="list" id="showItems"></div>
+      <p class="hint">勾选要在输入框下方显示的状态项</p>
+    </section>
+    <section>
+      <h2>额度条显示个数</h2>
+      <div class="field">
+        <input type="number" id="maxProviders" min="0" max="8" step="1">
+        <span>个 provider（0 = 只显示「额度」两个字）</span>
+      </div>
+      <p class="hint">状态栏不 hover 时直接显示几个 provider 的额度（按剩余 % 从低到高）</p>
+    </section>
+    <section>
+      <h2>布局风格</h2>
+      <div class="chips" id="layouts"></div>
+    </section>
+    <section>
+      <h2>数字小数位</h2>
+      <div class="field">
+        <span>K/M 缩写</span><input type="number" id="decimals" min="0" max="4" step="1">
+        <span style="margin-left:10px">成本 $</span><input type="number" id="costDecimals" min="0" max="6" step="1">
+      </div>
+      <p class="hint">缩写数字超出的小数位直接舍去</p>
+    </section>
+  </div>
+
+  <div class="pane" id="pane-permission" style="display:none">
+    <section id="sec-permission">
+      <h2>工具权限</h2>
+      <p class="hint" style="margin:0 0 6px">自动同意 = 工具请求不弹确认直接执行</p>
+      <div class="chips" id="perm"></div>
+    </section>
+  </div>
+
+  <div class="pane" id="pane-usage" style="display:none">
+    <section id="sec-usage">
+      <h2>本线程用量</h2>
+      <div class="stats" id="usage"></div>
+    </section>
+  </div>
 </main>
 <footer>
-  <button class="btn" id="all">全选</button>
+  <button class="btn ghost" id="all">全选</button>
   <span class="spacer"></span>
   <button class="btn" id="cancel">取消</button>
   <button class="btn primary" id="done">完成</button>
@@ -1240,7 +1318,18 @@ const PANEL_HTML = `<!doctype html>
 <script>
 (function () {
   var state = null;
-  var draft = { providers: {}, windows: {}, layout: 'v1', autoApprove: null };
+  var TAB_IDS = ['quota', 'display', 'permission', 'usage'];
+  var SHOW_KEYS = [
+    { key: 'showTps', name: '⚡ TPS' },
+    { key: 'showUsage', name: '用量' },
+    { key: 'showQuota', name: '额度' },
+    { key: 'showPermission', name: '权限' }
+  ];
+  var draft = {
+    providers: {}, windows: {}, layout: 'v1', autoApprove: null,
+    showTps: true, showUsage: true, showQuota: true, showPermission: true,
+    maxProviders: 2, decimals: 1, costDecimals: 4, tab: 'quota'
+  };
   function byId(id) { return document.getElementById(id); }
   function post(m) { try { alma.postMessage(m); } catch (e) {} }
 
@@ -1298,6 +1387,17 @@ const PANEL_HTML = `<!doctype html>
   }
   function updateAllLabel() { byId('all').textContent = allChecked() ? '清空' : '全选'; }
 
+  function renderTabs() {
+    var tb = byId('tabs').children;
+    for (var i = 0; i < tb.length; i++) {
+      var id = tb[i].getAttribute('data-tab');
+      if (id === draft.tab) tb[i].className = 'on'; else tb[i].className = '';
+      var pane = byId('pane-' + id);
+      if (pane) pane.style.display = id === draft.tab ? '' : 'none';
+    }
+    byId('all').style.display = draft.tab === 'quota' ? '' : 'none';
+  }
+
   function render() {
     if (!state) return;
     byId('meta').textContent = state.updated ? '更新于 ' + state.updated : '';
@@ -1323,6 +1423,15 @@ const PANEL_HTML = `<!doctype html>
     });
     if (!ws.length) { var e2 = document.createElement('div'); e2.className = 'empty'; e2.textContent = '暂无窗口数据'; wl.appendChild(e2); }
 
+    var sl = byId('showItems'); sl.replaceChildren();
+    SHOW_KEYS.forEach(function (sk) {
+      sl.appendChild(row({ name: sk.name }, !!draft[sk.key], function (on) { draft[sk.key] = on; }));
+    });
+
+    byId('maxProviders').value = String(draft.maxProviders);
+    byId('decimals').value = String(draft.decimals);
+    byId('costDecimals').value = String(draft.costDecimals);
+
     var lay = byId('layouts'); lay.replaceChildren();
     (state.layouts || []).forEach(function (l) {
       lay.appendChild(chip(l.label, draft.layout === l.id, function () { draft.layout = l.id; render(); }));
@@ -1347,11 +1456,18 @@ const PANEL_HTML = `<!doctype html>
       var e3 = document.createElement('div'); e3.className = 'empty'; e3.textContent = '还没有数据（发一条消息后更新）'; us.appendChild(e3);
     }
     updateAllLabel();
-    if (state.focus) {
-      var fe = byId('sec-' + state.focus);
-      if (fe && fe.scrollIntoView) fe.scrollIntoView({ block: 'start' });
-    }
+    renderTabs();
   }
+
+  byId('tabs').addEventListener('click', function (ev) {
+    var t = ev.target && ev.target.getAttribute ? ev.target.getAttribute('data-tab') : null;
+    if (!t) return;
+    draft.tab = t;
+    renderTabs();
+  });
+  byId('maxProviders').addEventListener('input', function (ev) { draft.maxProviders = Number(ev.target.value); });
+  byId('decimals').addEventListener('input', function (ev) { draft.decimals = Number(ev.target.value); });
+  byId('costDecimals').addEventListener('input', function (ev) { draft.costDecimals = Number(ev.target.value); });
 
   byId('all').addEventListener('click', function () {
     if (!state) return;
@@ -1365,9 +1481,19 @@ const PANEL_HTML = `<!doctype html>
     if (!state) return;
     var ps = (state.providers || []).filter(function (it) { return !!draft.providers[it.name]; }).map(function (it) { return it.name; });
     var ws = (state.windows || []).filter(function (it) { return !!draft.windows[it.name]; }).map(function (it) { return it.name; });
-    post({ type: 'save', providers: ps, windows: ws, layout: draft.layout, autoApprove: draft.autoApprove });
+    post({
+      type: 'save', providers: ps, windows: ws, layout: draft.layout, autoApprove: draft.autoApprove,
+      showTps: !!draft.showTps, showUsage: !!draft.showUsage, showQuota: !!draft.showQuota, showPermission: !!draft.showPermission,
+      maxProviders: Number(draft.maxProviders), decimals: Number(draft.decimals), costDecimals: Number(draft.costDecimals)
+    });
   });
   byId('refresh').addEventListener('click', function () { post({ type: 'refresh' }); });
+
+  function tabForFocus(f) {
+    if (f === 'provider' || f === 'window' || f === 'quota') return 'quota';
+    if (f === 'permission' || f === 'usage') return f;
+    return null;
+  }
 
   alma.onMessage(function (msg) {
     if (!msg || msg.type !== 'state') return;
@@ -1380,7 +1506,20 @@ const PANEL_HTML = `<!doctype html>
     (msg.windows || []).forEach(function (it) { draft.windows[it.name] = selW.indexOf(it.name) >= 0; });
     draft.layout = msg.layout || 'v1';
     draft.autoApprove = msg.autoApprove;
+    draft.showTps = msg.showTps !== false;
+    draft.showUsage = msg.showUsage !== false;
+    draft.showQuota = msg.showQuota !== false;
+    draft.showPermission = msg.showPermission !== false;
+    draft.maxProviders = typeof msg.maxProviders === 'number' ? msg.maxProviders : 2;
+    draft.decimals = typeof msg.decimals === 'number' ? msg.decimals : 1;
+    draft.costDecimals = typeof msg.costDecimals === 'number' ? msg.costDecimals : 4;
+    var ft = tabForFocus(msg.focus);
+    if (ft) draft.tab = ft;
     render();
+    if (msg.focus && msg.focus !== 'quota' && msg.focus !== 'permission' && msg.focus !== 'usage') {
+      var fe = byId('sec-' + msg.focus);
+      if (fe && fe.scrollIntoView) fe.scrollIntoView({ block: 'start' });
+    }
   });
   post({ type: 'ready' });
 })();

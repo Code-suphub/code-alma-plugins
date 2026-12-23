@@ -68,7 +68,7 @@
           "default": 2,
           "minimum": 0,
           "maximum": 8,
-          "description": "额度那一项里最多显示几个 provider（按剩余%从低到高）"
+          "description": "状态栏「额度」项不 hover 时最多显示几个 provider（按剩余 % 从低到高）；0 = 只显示「额度」"
         },
         "magpieStatus.alignment": {
           "type": "string",
@@ -140,9 +140,29 @@
           "type": "number",
           "default": 4,
           "description": "成本 $ 保留几位小数（0-6）"
+        },
+        "magpieStatus.showTps": {
+          "type": "boolean",
+          "default": true,
+          "description": "状态栏显示 ⚡ TPS 项"
+        },
+        "magpieStatus.showUsage": {
+          "type": "boolean",
+          "default": true,
+          "description": "状态栏显示「用量」项"
+        },
+        "magpieStatus.showQuota": {
+          "type": "boolean",
+          "default": true,
+          "description": "状态栏显示「额度」项"
+        },
+        "magpieStatus.showPermission": {
+          "type": "boolean",
+          "default": true,
+          "description": "状态栏显示「权限」项"
         }
       }
     }
   },
-  "repository": "https://github.com/Code-suphub/code-alma-plugins"
+  "repository": "https://github.com/Code-suphub/magpie-status"
 }
