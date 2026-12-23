@@ -911,195 +911,38 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     };
     const cycleLayoutCmd = commands.register('magpieStatus.cycleLayout', cycleLayout);
 
-    const pickList = async (
-        kind: 'provider' | 'window',
-        title: string,
-        getSel: () => string[],
-        setSel: (v: string[]) => Promise<void>
-    ): Promise<boolean> => {
-        const pctOf = (n: string): number | null => {
-            if (kind === 'provider') {
-                const sm = summaries.find((x) => x.provider === n);
-                return sm ? sm.remaining : null;
-            }
-            return windowMinRemaining(n);
-        };
-        const itemsList: any[] = namesForPick.map((n) => {
-            const pct = pctOf(n);
-            const bal = kind === 'provider' ? summaries.find((x) => x.provider === n)?.balance : undefined;
-            return {
-                label: n,
-                description: pct === null ? (bal ? `💰 ${bal}` : undefined) : `${bar(pct, 8)} ${Math.round(pct)}%`,
-                value: n,
-            };
-        });
-        const sel = getSel();
-        const raw: any = await ui.showQuickPick(itemsList, {
-            title: `${title}（可多选；不勾选 = 全部）`,
-            placeholder: sel.length ? `当前: ${sel.join(', ')}` : '当前: 全部',
-            canSelectMany: true,
-        });
-        if (raw === undefined) return false;
-        let arr: string[] = (Array.isArray(raw) ? raw : [raw]).filter((x: any) => typeof x === 'string' && x);
-        if (arr.length >= namesForPick.length) arr = [];
-        await setSel(arr);
-        summaries = summarize(quotas);
-        refreshItems();
-        return true;
+    let panel: any = null;
+    let panelFocus: string | null = null;
+
+    const openPanel = (focus?: string) => {
+        panelFocus = focus ?? null;
+        if (panel) {
+            try { panel.show(); } catch (e) { logger.warn(`panel.show failed: ${e}`); }
+        }
+        void pushPanelState(focus);
     };
 
     const runPickProviders = async () => {
         await refreshQuotas();
-        namesForPick = [...new Set(quotas.map((r) => r.provider))].sort();
-        if (!namesForPick.length) {
-            ui.showNotification('没有拿到 provider 列表', { type: 'warning' });
-            return;
-        }
-        const okP = await pickList(
-            'provider',
-            '选择要显示的 Provider',
-            () => selectedProviders,
-            async (v) => {
-                selectedProviders = v;
-                await storage.local.set('selectedProviders', selectedProviders);
-            }
-        );
-        if (!okP) return;
-        ui.showNotification(
-            selectedProviders.length ? `已选 provider: ${selectedProviders.join(', ')}` : 'Provider: 显示全部',
-            { type: 'success' }
-        );
+        openPanel('provider');
     };
 
     const runPickWindows = async () => {
         await refreshQuotas();
-        namesForPick = [...new Set(quotas.flatMap((r) => (r.windows ?? []).map((w) => w.name)))].sort();
-        if (!namesForPick.length) {
-            ui.showNotification('没有拿到窗口列表', { type: 'warning' });
-            return;
-        }
-        const okW = await pickList(
-            'window',
-            '选择要显示的额度窗口',
-            () => selectedWindows,
-            async (v) => {
-                selectedWindows = v;
-                await storage.local.set('selectedWindows', selectedWindows);
-            }
-        );
-        if (!okW) return;
-        ui.showNotification(
-            selectedWindows.length ? `已选窗口: ${selectedWindows.join(', ')}` : '窗口: 显示全部',
-            { type: 'success' }
-        );
+        openPanel('window');
     };
 
-    // ── commands ───────────────────────────────────────────
     const openQuotas = async () => {
         await refreshQuotas();
         await refreshPermission();
-        if (quotaError) {
-            ui.showNotification(`Magpie 额度获取失败: ${quotaError}`, { type: 'warning' });
-            return;
-        }
-        const L = layoutNow();
-        const selProvTxt = selectedProviders.join(', ') || '全部';
-        const selWinTxt = selectedWindows.join(', ') || '全部';
-        const curLabel = LAYOUTS.find((l) => l.id === L)?.label ?? 'v1 分区卡片';
-        const itemsList: any[] = [
-            { label: `⚙ Provider · ${selProvTxt}`, description: '点击选择（多选）', value: '__pickProviders__' },
-            { label: `⚙ 额度窗口 · ${selWinTxt}`, description: '点击选择（多选）', value: '__pickWindows__' },
-            { label: '⟳ 刷新额度', value: '__refresh__' },
-            { label: `🎨 布局 · ${curLabel}`, description: '点击切换', value: '__cycleLayout__' },
-        ];
-        const picked = await ui.showQuickPick(itemsList, {
-            title: 'Magpie 额度 · 设置',
-            placeholder: '选一项进入设置 · Esc 关闭',
-        });
-        if (picked === '__pickProviders__') return runPickProviders();
-        if (picked === '__pickWindows__') return runPickWindows();
-        if (picked === '__refresh__') {
-            await refreshQuotas();
-            await refreshPermission();
-            ui.showNotification('Magpie 额度已刷新', { type: 'success' });
-            return;
-        }
-        if (picked === '__cycleLayout__') {
-            await cycleLayout();
-            return openQuotas();
-        }
+        openPanel('quota');
     };
     const showQuotas = commands.register('magpieStatus.showQuotas', openQuotas);
 
     const openUsage = async () => {
         if (activeThreadId) await fetchUsage(activeThreadId);
-        const L = layoutNow();
-        const u = activeUsage();
-        const itemsList: any[] = [{ label: '⟳ 刷新用量', value: '__refresh__' }];
-        if (!u) {
-            itemsList.push({ label: '还没有数据（发一条消息后更新）', value: '__info__' });
-        } else {
-            const c = usageCosts(u);
-            const est = !u.pricing;
-            const ctxPct = u.contextPercent;
-            if (L === 'v1') {
-                if (ctxPct !== null && u.contextWindow) {
-                    itemsList.push({
-                        label: `上下文 ${ctxPct.toFixed(1)}% · ${cFmt(u.contextTokens ?? 0)} / ${cFmt(u.contextWindow)}`,
-                        description: '当前上下文窗口',
-                        value: '__info__',
-                    });
-                }
-                itemsList.push({ label: `输入 ${cFmt(u.inputTokens)}`, description: costFmt(c.inputCost), value: '__info__' });
-                itemsList.push({ label: `输出 ${cFmt(u.outputTokens)}`, description: costFmt(c.outputCost), value: '__info__' });
-                itemsList.push({ label: `缓存 ${cFmt(u.cachedInputTokens)}`, description: costFmt(c.cacheReadCost), value: '__info__' });
-                itemsList.push({ label: `合计 ${cFmt(u.totalTokens)}`, description: `${costFmt(c.totalCost)}${est ? '（估算）' : ''}`, value: '__info__' });
-                itemsList.push({
-                    label: 'Pricing/1M',
-                    description: u.pricing
-                        ? `输入 $${u.pricing.input ?? 0} · 输出 $${u.pricing.output ?? 0}${u.pricing.cacheRead != null ? ` · 缓存 $${u.pricing.cacheRead}` : ''}`
-                        : `无官方定价 · 按 $${FALLBACK_PER_M}/1M 估算`,
-                    value: '__info__',
-                });
-                itemsList.push({ label: `${u.messageCount} 条消息`, value: '__info__' });
-            } else if (L === 'v2' || L === 'v4') {
-                itemsList.push({
-                    label: ctxPct !== null ? `${bar(ctxPct, 10)} ${ctxPct.toFixed(1)}%` : '—',
-                    description: u.contextWindow ? `上下文 · ${cFmt(u.contextTokens ?? 0)} / ${cFmt(u.contextWindow)}` : '上下文',
-                    value: '__info__',
-                });
-                itemsList.push({
-                    label: `${cFmt(u.totalTokens)} tokens · ${costFmt(c.totalCost)}${est ? ' 估算' : ''}`,
-                    description: `输入 ${cFmt(u.inputTokens)} · 输出 ${cFmt(u.outputTokens)} · 缓存 ${cFmt(u.cachedInputTokens)}`,
-                    value: '__info__',
-                });
-                itemsList.push({
-                    label: `成本 入 ${costFmt(c.inputCost)} · 出 ${costFmt(c.outputCost)} · 缓 ${costFmt(c.cacheReadCost)}`,
-                    value: '__info__',
-                });
-                itemsList.push({
-                    label: `定价/1M ${u.pricing ? `$${u.pricing.input ?? 0} / $${u.pricing.output ?? 0} / $${u.pricing.cacheRead ?? 0}` : '—'}`,
-                    description: u.pricing ? '' : `无官方定价 · 按 $${FALLBACK_PER_M}/1M 估算`,
-                    value: '__info__',
-                });
-            } else {
-                itemsList.push({
-                    label: `上下文 ${ctxPct !== null ? ctxPct.toFixed(1) + '%' : '—'} · ${cFmt(u.totalTokens)} tokens`,
-                    value: '__info__',
-                });
-                itemsList.push({ label: `成本 ${costFmt(c.totalCost)}${est ? '（估算）' : ''}`, value: '__info__' });
-                itemsList.push({
-                    label: `定价/1M ${u.pricing ? `入 $${u.pricing.input ?? 0} · 出 $${u.pricing.output ?? 0} · 缓 $${u.pricing.cacheRead ?? 0}` : '—'}`,
-                    description: u.pricing ? '' : `无官方定价 · 按 $${FALLBACK_PER_M}/1M 估算`,
-                    value: '__info__',
-                });
-            }
-        }
-        const picked = await ui.showQuickPick(itemsList, {
-            title: '用量 · 本线程',
-            placeholder: '选「⟳ 刷新用量」刷新，Esc 关闭',
-        });
-        if (picked === '__refresh__') return openUsage();
+        await refreshPermission();
+        openPanel('usage');
     };
     const showUsageCmd = commands.register('magpieStatus.showUsage', openUsage);
 
@@ -1108,62 +951,143 @@ export async function activate(context: PluginContext): Promise<PluginActivation
 
     const togglePermissionCmd = commands.register('magpieStatus.togglePermission', async () => {
         await refreshPermission();
-        const L = layoutNow();
-        let arr: any[];
-        if (L === 'v1') {
-            arr = [
-                {
-                    label: `${autoApprove === true ? '●' : '○'} 自动批准所有工具请求`,
-                    description: autoApprove === true ? '当前' : '',
-                    detail: 'security.autoApproveToolRequests = true',
-                    value: 'auto',
-                },
-                {
-                    label: `${autoApprove === false ? '●' : '○'} 需要询问（高风险命令会弹确认）`,
-                    description: autoApprove === false ? '当前' : '',
-                    detail: 'security.autoApproveToolRequests = false',
-                    value: 'ask',
-                },
-            ];
-        } else if (L === 'v2' || L === 'v4') {
-            arr = [
-                {
-                    label: `${bar(autoApprove === true ? 100 : 0, 6)} 自动`,
-                    description: autoApprove === true ? '当前 · 自动批准所有工具请求' : '自动批准所有工具请求',
-                    value: 'auto',
-                },
-                {
-                    label: `${bar(autoApprove === false ? 100 : 0, 6)} 询问`,
-                    description: autoApprove === false ? '当前 · 高风险命令会弹确认' : '高风险命令会弹确认',
-                    value: 'ask',
-                },
-            ];
-        } else {
-            arr = [
-                { label: `自动批准${autoApprove === true ? ' · 当前' : ''}`, value: 'auto' },
-                { label: `需要询问${autoApprove === false ? ' · 当前' : ''}`, value: 'ask' },
-            ];
-        }
-        const picked = await ui.showQuickPick(arr, {
-            title: L === 'v3' ? '工具权限' : '工具权限模式（选一个即生效）',
-            placeholder: '自动 / 询问',
-        });
-        if (picked === undefined) return;
-        const want = picked === 'auto';
-        if (want === autoApprove) {
-            ui.showNotification('权限模式没有变化', { type: 'info' });
-            return;
-        }
-        const ok = await setAutoApprove(want);
-        if (ok) {
-            ui.showNotification(want ? '已切换: 自动批准所有工具请求' : '已切换: 需要询问', { type: 'success' });
-        }
+        openPanel('permission');
     });
 
     const refreshCmd = commands.register('magpieStatus.refresh', async () => {
         await refreshQuotas();
         await refreshPermission();
         ui.showNotification('Magpie 额度已刷新', { type: 'success' });
+    });
+
+    // ── settings panel ─────────────────────────────────────
+    const buildPanelState = () => {
+        const names = [...new Set(quotas.map((r) => r.provider))].sort();
+        const wnames = [...new Set(quotas.flatMap((r) => (r.windows ?? []).map((w) => w.name)))].sort();
+        const selP0 = activeProviders().filter((n) => names.includes(n));
+        const selW0 = activeWindows().filter((n) => wnames.includes(n));
+        const pInfo = (n: string) => {
+            let bal: string | undefined;
+            let pct: number | null = null;
+            for (const r of quotas) {
+                if (r.provider !== n) continue;
+                if (r.balance) bal = r.balance;
+                for (const w of r.windows ?? []) {
+                    if (typeof w.remaining === 'number') pct = pct === null ? w.remaining : Math.min(pct, w.remaining);
+                }
+            }
+            return { bal, pct };
+        };
+        const wPct = (n: string): number | null => {
+            let pct: number | null = null;
+            for (const r of quotas) for (const w of r.windows ?? []) {
+                if (w.name === n && typeof w.remaining === 'number') pct = pct === null ? w.remaining : Math.min(pct, w.remaining);
+            }
+            return pct;
+        };
+        const u = activeUsage();
+        let usage: any[] = [];
+        if (u) {
+            const c = usageCosts(u);
+            usage = [
+                {
+                    k: '合计 tokens',
+                    v: cFmt(u.totalTokens),
+                    s: `输入 ${cFmt(u.inputTokens)} · 输出 ${cFmt(u.outputTokens)} · 缓存 ${cFmt(u.cachedInputTokens)}`,
+                },
+                {
+                    k: '估算成本',
+                    v: `${costFmt(c.totalCost)}${u.pricing ? '' : ' *'}`,
+                    s: u.pricing
+                        ? `定价/1M：入 $${u.pricing.input ?? 0} · 出 $${u.pricing.output ?? 0}${u.pricing.cacheRead != null ? ` · 缓 $${u.pricing.cacheRead}` : ''}`
+                        : `无官方定价，按 $${FALLBACK_PER_M}/1M 估算`,
+                },
+                {
+                    k: '上下文',
+                    v: u.contextPercent !== null ? `${u.contextPercent.toFixed(1)}%` : '—',
+                    s: u.contextWindow ? `${cFmt(u.contextTokens ?? 0)} / ${cFmt(u.contextWindow)}` : '',
+                },
+                { k: '消息数', v: `${u.messageCount}`, s: '本线程' },
+            ];
+        }
+        return {
+            type: 'state',
+            updated: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+            error: quotaError || null,
+            providers: names.map((n) => {
+                const i = pInfo(n);
+                return i.pct !== null ? { name: n, pct: i.pct } : { name: n, bal: i.bal ?? '' };
+            }),
+            windows: wnames.map((n) => ({ name: n, pct: wPct(n) })),
+            selectedProviders: selP0.length ? selP0 : names.slice(),
+            selectedWindows: selW0.length ? selW0 : wnames.slice(),
+            layouts: LAYOUTS.map((l) => ({ id: l.id, label: l.label })),
+            layout: layoutNow(),
+            autoApprove,
+            usage,
+        };
+    };
+
+    const pushPanelState = async (focus?: string) => {
+        if (!panel) return;
+        try {
+            const st: any = buildPanelState();
+            if (focus) st.focus = focus;
+            panel.postMessage(st);
+        } catch (e) {
+            logger.warn(`panel state failed: ${e}`);
+        }
+    };
+
+    const applyPanelSave = async (msg: any) => {
+        const names = [...new Set(quotas.map((r) => r.provider))].sort();
+        const wnames = [...new Set(quotas.flatMap((r) => (r.windows ?? []).map((w) => w.name)))].sort();
+        let nextP: string[] = Array.isArray(msg.providers) ? msg.providers.filter((x: any) => typeof x === 'string') : [];
+        let nextW: string[] = Array.isArray(msg.windows) ? msg.windows.filter((x: any) => typeof x === 'string') : [];
+        if (nextP.length >= names.length) nextP = [];
+        if (nextW.length >= wnames.length) nextW = [];
+        selectedProviders = nextP;
+        selectedWindows = nextW;
+        try {
+            await storage.local.set('selectedProviders', selectedProviders);
+            await storage.local.set('selectedWindows', selectedWindows);
+        } catch (e) {
+            logger.warn(`save selection failed: ${e}`);
+        }
+        if (typeof msg.layout === 'string') {
+            const lay = LAYOUTS.find((l) => l.id === msg.layout);
+            if (lay && lay.id !== layoutNow()) {
+                try {
+                    await (settings as any).update('magpieStatus.layout', lay.label);
+                } catch (e) {
+                    logger.warn(`layout save failed: ${e}`);
+                }
+            }
+        }
+        if (typeof msg.autoApprove === 'boolean' && msg.autoApprove !== autoApprove) {
+            await setAutoApprove(msg.autoApprove);
+        }
+        summaries = summarize(quotas);
+        refreshItems();
+        try { panel?.hide(); } catch {}
+        ui.showNotification('Magpie 设置已保存', { type: 'success' });
+    };
+
+    panel = ui.createPanel({ id: 'magpie-settings', title: 'Magpie', icon: PANEL_ICON, html: PANEL_HTML });
+    const panelSub = panel.onMessage(async (msg: any) => {
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'ready') {
+            await pushPanelState(panelFocus ?? undefined);
+        } else if (msg.type === 'refresh') {
+            await refreshQuotas();
+            await refreshPermission();
+            if (activeThreadId) await fetchUsage(activeThreadId);
+            await pushPanelState(panelFocus ?? undefined);
+        } else if (msg.type === 'close') {
+            try { panel.hide(); } catch {}
+        } else if (msg.type === 'save') {
+            await applyPanelSave(msg);
+        }
     });
 
     // ── init ──────────────────────────────────────────────
@@ -1214,8 +1138,252 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             try { showUsageCmd.dispose(); } catch {}
             try { refreshCmd.dispose(); } catch {}
             try { settingsSub?.dispose(); } catch {}
+            try { panelSub?.dispose(); } catch {}
+            try { panel?.dispose(); } catch {}
             try { items.tps.dispose(); items.quota.dispose(); items.perm.dispose(); items.ctx.dispose(); } catch {}
             logger.info('Magpie Status plugin deactivated');
         },
     };
 }
+
+const PANEL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>';
+
+const PANEL_HTML = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: var(--alma-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    font-size: 13px;
+    color: var(--alma-foreground, #e5e5e5);
+    background: var(--alma-background, #1e1e1e);
+    display: flex; flex-direction: column; height: 100vh;
+  }
+  header { padding: 14px 16px 8px; display: flex; align-items: center; gap: 8px; }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  header .meta { color: var(--alma-muted-foreground, #888); font-size: 11px; margin-left: auto; font-variant-numeric: tabular-nums; }
+  header button.icon { background: transparent; border: 1px solid var(--alma-border, #333); color: inherit; border-radius: 6px; padding: 3px 8px; cursor: pointer; font-size: 13px; }
+  header button.icon:hover { background: var(--alma-accent, rgba(255,255,255,.06)); }
+  main { flex: 1; overflow-y: auto; padding: 6px 16px 16px; }
+  section { margin-bottom: 18px; }
+  section h2 { font-size: 12px; font-weight: 600; color: var(--alma-muted-foreground, #999); margin: 0 0 4px; }
+  .hint { font-size: 11px; color: var(--alma-muted-foreground, #888); margin: 0 0 6px; }
+  .list { border: 1px solid var(--alma-border, #333); border-radius: 8px; overflow: hidden; background: var(--alma-card, rgba(255,255,255,.03)); }
+  label.row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; cursor: pointer; border-bottom: 1px solid var(--alma-border, #2a2a2a); }
+  label.row:last-child { border-bottom: none; }
+  label.row:hover { background: var(--alma-accent, rgba(255,255,255,.05)); }
+  label.row input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--alma-primary, #6ea8fe); margin: 0; cursor: pointer; }
+  label.row .name { flex: 1; }
+  label.row .val { color: var(--alma-muted-foreground, #999); display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; font-size: 12px; }
+  .bar { width: 44px; height: 5px; border-radius: 3px; background: rgba(128,128,128,.25); display: inline-block; overflow: hidden; }
+  .bar i { display: block; height: 100%; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { border: 1px solid var(--alma-border, #3a3a3a); background: var(--alma-card, transparent); color: inherit; padding: 5px 12px; border-radius: 999px; cursor: pointer; font-size: 12px; font-family: inherit; }
+  .chip:hover { background: var(--alma-accent, rgba(255,255,255,.06)); }
+  .chip.on { background: var(--alma-primary, #3b82f6); color: var(--alma-primary-foreground, #fff); border-color: transparent; }
+  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .stat { border: 1px solid var(--alma-border, #333); border-radius: 8px; padding: 8px 10px; background: var(--alma-card, rgba(255,255,255,.03)); min-width: 0; }
+  .stat .k { font-size: 11px; color: var(--alma-muted-foreground, #999); }
+  .stat .v { font-size: 15px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .stat .s { font-size: 11px; color: var(--alma-muted-foreground, #999); margin-top: 2px; overflow-wrap: anywhere; }
+  footer { border-top: 1px solid var(--alma-border, #333); padding: 10px 16px; display: flex; align-items: center; gap: 8px; background: var(--alma-background, #1e1e1e); }
+  .spacer { flex: 1; }
+  button.btn { border: 1px solid var(--alma-border, #3a3a3a); background: var(--alma-card, transparent); color: inherit; padding: 6px 14px; border-radius: 7px; cursor: pointer; font-size: 12.5px; font-family: inherit; }
+  button.btn:hover { background: var(--alma-accent, rgba(255,255,255,.06)); }
+  button.btn.primary { background: var(--alma-primary, #3b82f6); color: var(--alma-primary-foreground, #fff); border-color: transparent; font-weight: 600; }
+  .empty { color: var(--alma-muted-foreground, #888); font-size: 12px; padding: 8px 10px; }
+  .err { color: var(--alma-destructive, #f87171); font-size: 12px; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Magpie 设置</h1>
+  <span class="meta" id="meta"></span>
+  <button class="icon" id="refresh" title="刷新额度">⟳</button>
+</header>
+<main>
+  <div class="err" id="err" style="display:none"></div>
+  <section id="sec-quota">
+    <section id="sec-provider" style="margin-bottom:14px">
+      <h2>显示的 Provider</h2>
+      <p class="hint">勾选要显示的项；全勾或全不勾 = 全部</p>
+      <div class="list" id="providers"></div>
+    </section>
+    <section id="sec-window" style="margin-bottom:0">
+      <h2>额度窗口</h2>
+      <div class="list" id="windows"></div>
+    </section>
+  </section>
+  <section>
+    <h2>布局风格</h2>
+    <div class="chips" id="layouts"></div>
+  </section>
+  <section id="sec-permission">
+    <h2>工具权限</h2>
+    <p class="hint">自动同意 = 工具请求不弹确认直接执行</p>
+    <div class="chips" id="perm"></div>
+  </section>
+  <section id="sec-usage">
+    <h2>本线程用量</h2>
+    <div class="stats" id="usage"></div>
+  </section>
+</main>
+<footer>
+  <button class="btn" id="all">全选</button>
+  <span class="spacer"></span>
+  <button class="btn" id="cancel">取消</button>
+  <button class="btn primary" id="done">完成</button>
+</footer>
+<script>
+(function () {
+  var state = null;
+  var draft = { providers: {}, windows: {}, layout: 'v1', autoApprove: null };
+  function byId(id) { return document.getElementById(id); }
+  function post(m) { try { alma.postMessage(m); } catch (e) {} }
+
+  function row(item, checked, onChange) {
+    var lab = document.createElement('label');
+    lab.className = 'row';
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = checked;
+    cb.addEventListener('change', function () { onChange(cb.checked); });
+    var name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = item.name;
+    lab.appendChild(cb);
+    lab.appendChild(name);
+    if (typeof item.pct === 'number') {
+      var val = document.createElement('span');
+      val.className = 'val';
+      var bar = document.createElement('span');
+      bar.className = 'bar';
+      var fill = document.createElement('i');
+      fill.style.width = Math.max(0, Math.min(100, item.pct)) + '%';
+      fill.style.background = item.pct < 10 ? '#ef4444' : (item.pct < 30 ? '#f59e0b' : '#22c55e');
+      bar.appendChild(fill);
+      val.appendChild(bar);
+      var t = document.createElement('span');
+      t.textContent = Math.round(item.pct) + '%';
+      val.appendChild(t);
+      lab.appendChild(val);
+    } else if (item.bal) {
+      var val2 = document.createElement('span');
+      val2.className = 'val';
+      val2.textContent = item.bal;
+      lab.appendChild(val2);
+    }
+    return lab;
+  }
+
+  function chip(text, on, onClick) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (on ? ' on' : '');
+    b.textContent = text;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function allChecked() {
+    if (!state) return false;
+    var ps = state.providers || [];
+    var ws = state.windows || [];
+    for (var i = 0; i < ps.length; i++) if (!draft.providers[ps[i].name]) return false;
+    for (var j = 0; j < ws.length; j++) if (!draft.windows[ws[j].name]) return false;
+    return true;
+  }
+  function updateAllLabel() { byId('all').textContent = allChecked() ? '清空' : '全选'; }
+
+  function render() {
+    if (!state) return;
+    byId('meta').textContent = state.updated ? '更新于 ' + state.updated : '';
+    var err = byId('err');
+    if (state.error) { err.style.display = ''; err.textContent = '额度获取失败: ' + state.error; }
+    else { err.style.display = 'none'; }
+
+    var pl = byId('providers'); pl.replaceChildren();
+    var ps = state.providers || [];
+    ps.forEach(function (it) {
+      pl.appendChild(row(it, !!draft.providers[it.name], function (on) {
+        draft.providers[it.name] = on; updateAllLabel();
+      }));
+    });
+    if (!ps.length) { var e1 = document.createElement('div'); e1.className = 'empty'; e1.textContent = '暂无 Provider 数据'; pl.appendChild(e1); }
+
+    var wl = byId('windows'); wl.replaceChildren();
+    var ws = state.windows || [];
+    ws.forEach(function (it) {
+      wl.appendChild(row(it, !!draft.windows[it.name], function (on) {
+        draft.windows[it.name] = on; updateAllLabel();
+      }));
+    });
+    if (!ws.length) { var e2 = document.createElement('div'); e2.className = 'empty'; e2.textContent = '暂无窗口数据'; wl.appendChild(e2); }
+
+    var lay = byId('layouts'); lay.replaceChildren();
+    (state.layouts || []).forEach(function (l) {
+      lay.appendChild(chip(l.label, draft.layout === l.id, function () { draft.layout = l.id; render(); }));
+    });
+
+    var pm = byId('perm'); pm.replaceChildren();
+    pm.appendChild(chip('自动同意', draft.autoApprove === true, function () { draft.autoApprove = true; render(); }));
+    pm.appendChild(chip('每次询问', draft.autoApprove === false, function () { draft.autoApprove = false; render(); }));
+
+    var us = byId('usage'); us.replaceChildren();
+    var st = state.usage || [];
+    if (st.length) {
+      st.forEach(function (s) {
+        var box = document.createElement('div'); box.className = 'stat';
+        var k = document.createElement('div'); k.className = 'k'; k.textContent = s.k;
+        var v = document.createElement('div'); v.className = 'v'; v.textContent = s.v;
+        box.appendChild(k); box.appendChild(v);
+        if (s.s) { var sub = document.createElement('div'); sub.className = 's'; sub.textContent = s.s; box.appendChild(sub); }
+        us.appendChild(box);
+      });
+    } else {
+      var e3 = document.createElement('div'); e3.className = 'empty'; e3.textContent = '还没有数据（发一条消息后更新）'; us.appendChild(e3);
+    }
+    updateAllLabel();
+    if (state.focus) {
+      var fe = byId('sec-' + state.focus);
+      if (fe && fe.scrollIntoView) fe.scrollIntoView({ block: 'start' });
+    }
+  }
+
+  byId('all').addEventListener('click', function () {
+    if (!state) return;
+    var target = !allChecked();
+    (state.providers || []).forEach(function (it) { draft.providers[it.name] = target; });
+    (state.windows || []).forEach(function (it) { draft.windows[it.name] = target; });
+    render();
+  });
+  byId('cancel').addEventListener('click', function () { post({ type: 'close' }); });
+  byId('done').addEventListener('click', function () {
+    if (!state) return;
+    var ps = (state.providers || []).filter(function (it) { return !!draft.providers[it.name]; }).map(function (it) { return it.name; });
+    var ws = (state.windows || []).filter(function (it) { return !!draft.windows[it.name]; }).map(function (it) { return it.name; });
+    post({ type: 'save', providers: ps, windows: ws, layout: draft.layout, autoApprove: draft.autoApprove });
+  });
+  byId('refresh').addEventListener('click', function () { post({ type: 'refresh' }); });
+
+  alma.onMessage(function (msg) {
+    if (!msg || msg.type !== 'state') return;
+    state = msg;
+    draft.providers = {};
+    draft.windows = {};
+    var selP = msg.selectedProviders || [];
+    var selW = msg.selectedWindows || [];
+    (msg.providers || []).forEach(function (it) { draft.providers[it.name] = selP.indexOf(it.name) >= 0; });
+    (msg.windows || []).forEach(function (it) { draft.windows[it.name] = selW.indexOf(it.name) >= 0; });
+    draft.layout = msg.layout || 'v1';
+    draft.autoApprove = msg.autoApprove;
+    render();
+  });
+  post({ type: 'ready' });
+})();
+</script>
+</body>
+</html>`;
