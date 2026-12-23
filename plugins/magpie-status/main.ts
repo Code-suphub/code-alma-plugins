@@ -141,9 +141,11 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     // ── stored selections (empty = show everything) ────────
     let selectedProviders: string[] = [];
     let selectedWindows: string[] = [];
+    let barProviders: string[] = [];
     try {
         selectedProviders = (await storage.local.get<string[]>('selectedProviders')) ?? [];
         selectedWindows = (await storage.local.get<string[]>('selectedWindows')) ?? [];
+        barProviders = (await storage.local.get<string[]>('barProviders')) ?? [];
     } catch (e) {
         logger.warn(`load selection failed: ${e}`);
     }
@@ -582,15 +584,21 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         if (quotaError) {
             quotaText = '额度 离线';
         } else if (summaries.length) {
-            const maxRaw = Number(settings.get<number>('magpieStatus.maxProviders', 2));
-            const max = Math.max(0, Math.min(8, Number.isFinite(maxRaw) ? Math.round(maxRaw) : 2));
-            const shown = max > 0
-                ? summaries.slice(0, max).map((sm) =>
-                    sm.remaining === null
-                        ? `${shortName(sm.provider)} ${sm.balance ?? ''}`.trim()
-                        : `${shortName(sm.provider)} ${Math.round(sm.remaining)}%`
-                )
-                : [];
+            let picked: ProviderSummary[] = [];
+            if (barProviders.length) {
+                const set = new Set(barProviders);
+                picked = summaries.filter((sm) => set.has(sm.provider));
+            }
+            if (!picked.length) {
+                const maxRaw = Number(settings.get<number>('magpieStatus.maxProviders', 2));
+                const max = Math.max(0, Math.min(8, Number.isFinite(maxRaw) ? Math.round(maxRaw) : 2));
+                picked = max > 0 ? summaries.slice(0, max) : [];
+            }
+            const shown = picked.map((sm) =>
+                sm.remaining === null
+                    ? `${shortName(sm.provider)} ${sm.balance ?? ''}`.trim()
+                    : `${shortName(sm.provider)} ${Math.round(sm.remaining)}%`
+            );
             quotaText = shown.length ? `额度 ${shown.join(' · ')}` : '额度';
         }
         applyItem(items.quota, quotaText, quotaTooltip());
@@ -1196,6 +1204,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             showQuota: showFlag('showQuota'),
             showPermission: showFlag('showPermission'),
             maxProviders: Math.max(0, Math.min(8, Math.round(Number(settings.get<number>('magpieStatus.maxProviders', 2)) || 0))),
+            barProviders: barProviders.slice(),
             decimals: numDec(),
             costDecimals: costDec(),
             usage,
@@ -1250,6 +1259,17 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         };
         for (const k of ['showTps', 'showUsage', 'showQuota', 'showPermission']) {
             if (typeof msg[k] === 'boolean' && msg[k] !== showFlag(k)) await upd(`magpieStatus.${k}`, msg[k]);
+        }
+        if (Array.isArray(msg.barProviders)) {
+            const nextBar = msg.barProviders.filter((x: any) => typeof x === 'string');
+            if (nextBar.join('\u0000') !== barProviders.join('\u0000')) {
+                barProviders = nextBar;
+                try {
+                    await storage.local.set('barProviders', barProviders);
+                } catch (e) {
+                    logger.warn(`barProviders save failed: ${e}`);
+                }
+            }
         }
         if (typeof msg.maxProviders === 'number' && Number.isFinite(msg.maxProviders)) {
             const v = Math.max(0, Math.min(8, Math.round(msg.maxProviders)));
@@ -1455,12 +1475,9 @@ const PANEL_HTML = `<!doctype html>
       <p class="hint">勾选要在输入框下方显示的状态项</p>
     </section>
     <section>
-      <h2>额度条显示个数</h2>
-      <div class="field">
-        <input type="number" id="maxProviders" min="0" max="8" step="1">
-        <span>个 provider（0 = 只显示「额度」两个字）</span>
-      </div>
-      <p class="hint">状态栏不 hover 时直接显示几个 provider 的额度（按剩余 % 从低到高）</p>
+      <h2>额度条显示哪几个</h2>
+      <div class="list" id="barProviders"></div>
+      <p class="hint">勾选想在状态栏直接显示的 provider；都不勾 = 自动（按剩余 % 从低到高显示，数量见设置里的 maxProviders）</p>
     </section>
     <section>
       <h2>布局风格</h2>
@@ -1510,7 +1527,7 @@ const PANEL_HTML = `<!doctype html>
   var draft = {
     providers: {}, windows: {}, layout: 'v1', autoApprove: null,
     showTps: true, showUsage: true, showQuota: true, showPermission: true,
-    maxProviders: 2, decimals: 1, costDecimals: 4, tab: 'quota'
+    barProviders: {}, decimals: 1, costDecimals: 4, tab: 'quota'
   };
   function byId(id) { return document.getElementById(id); }
   function post(m) { try { alma.postMessage(m); } catch (e) {} }
@@ -1610,7 +1627,13 @@ const PANEL_HTML = `<!doctype html>
       sl.appendChild(row({ name: sk.name }, !!draft[sk.key], function (on) { draft[sk.key] = on; }));
     });
 
-    byId('maxProviders').value = String(draft.maxProviders);
+    var bl = byId('barProviders'); bl.replaceChildren();
+    ps.forEach(function (it) {
+      bl.appendChild(row({ name: it.name }, !!draft.barProviders[it.name], function (on) {
+        draft.barProviders[it.name] = on;
+      }));
+    });
+    if (!ps.length) { var e4 = document.createElement('div'); e4.className = 'empty'; e4.textContent = '暂无 Provider 数据'; bl.appendChild(e4); }
     byId('decimals').value = String(draft.decimals);
     byId('costDecimals').value = String(draft.costDecimals);
 
@@ -1698,7 +1721,6 @@ const PANEL_HTML = `<!doctype html>
     draft.tab = t;
     renderTabs();
   });
-  byId('maxProviders').addEventListener('input', function (ev) { draft.maxProviders = Number(ev.target.value); });
   byId('decimals').addEventListener('input', function (ev) { draft.decimals = Number(ev.target.value); });
   byId('costDecimals').addEventListener('input', function (ev) { draft.costDecimals = Number(ev.target.value); });
 
@@ -1717,7 +1739,8 @@ const PANEL_HTML = `<!doctype html>
     post({
       type: 'save', providers: ps, windows: ws, layout: draft.layout, autoApprove: draft.autoApprove,
       showTps: !!draft.showTps, showUsage: !!draft.showUsage, showQuota: !!draft.showQuota, showPermission: !!draft.showPermission,
-      maxProviders: Number(draft.maxProviders), decimals: Number(draft.decimals), costDecimals: Number(draft.costDecimals)
+      barProviders: (state.providers || []).filter(function (it) { return !!draft.barProviders[it.name]; }).map(function (it) { return it.name; }),
+      decimals: Number(draft.decimals), costDecimals: Number(draft.costDecimals)
     });
   });
   byId('refresh').addEventListener('click', function () { post({ type: 'refresh' }); });
@@ -1743,7 +1766,9 @@ const PANEL_HTML = `<!doctype html>
     draft.showUsage = msg.showUsage !== false;
     draft.showQuota = msg.showQuota !== false;
     draft.showPermission = msg.showPermission !== false;
-    draft.maxProviders = typeof msg.maxProviders === 'number' ? msg.maxProviders : 2;
+    draft.barProviders = {};
+    var selB = msg.barProviders || [];
+    (msg.providers || []).forEach(function (it) { draft.barProviders[it.name] = selB.indexOf(it.name) >= 0; });
     draft.decimals = typeof msg.decimals === 'number' ? msg.decimals : 1;
     draft.costDecimals = typeof msg.costDecimals === 'number' ? msg.costDecimals : 4;
     var ft = tabForFocus(msg.focus);
