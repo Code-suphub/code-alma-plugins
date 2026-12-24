@@ -186,6 +186,8 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     let activeThreadId: string | null = null;
     let liveTid: string | null = null;
     let autoApprove: boolean | null = null;
+    let notificationSound: boolean | null = null;
+    let soundEffects: boolean | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
 
     const currentTps = (): TpsInfo | null => (activeThreadId ? tpsByThread.get(activeThreadId) ?? null : null);
@@ -703,6 +705,8 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             const s = await fetchJson(`http://127.0.0.1:${almaPort()}/api/settings`, 4000);
             const v = s?.security?.autoApproveToolRequests;
             autoApprove = typeof v === 'boolean' ? v : null;
+            notificationSound = s?.general?.notificationSound !== false;
+            soundEffects = s?.chat?.soundEffects?.enabled !== false;
         } catch {
             // keep previous value
         }
@@ -734,6 +738,40 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         } catch (e: any) {
             logger.warn(`setAutoApprove failed: ${e}`);
             ui.showNotification(`修改权限失败: ${e?.message ?? e}`, { type: 'error' });
+            return false;
+        }
+    };
+
+    const setSoundSetting = async (which: 'notificationSound' | 'soundEffects', val: boolean): Promise<boolean> => {
+        try {
+            const url = `http://127.0.0.1:${almaPort()}/api/settings`;
+            const st = await fetchJson(url, 5000);
+            if (which === 'notificationSound') {
+                st.general = { ...(st.general ?? {}), notificationSound: val };
+                notificationSound = val;
+            } else {
+                const ch = st.chat ?? (st.chat = {});
+                ch.soundEffects = { ...(ch.soundEffects ?? {}), enabled: val };
+                soundEffects = val;
+            }
+            const ctrl = new AbortController();
+            const t = setTimeout(() => ctrl.abort(), 5000);
+            try {
+                const res = await fetch(url, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(st),
+                    signal: ctrl.signal,
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            } finally {
+                clearTimeout(t);
+            }
+            refreshItems();
+            return true;
+        } catch (e: any) {
+            logger.warn(`setSoundSetting failed: ${e}`);
+            ui.showNotification(`修改声音设置失败: ${e?.message ?? e}`, { type: 'error' });
             return false;
         }
     };
@@ -1285,6 +1323,8 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             layouts: LAYOUTS.map((l) => ({ id: l.id, label: l.label })),
             layout: layoutNow(),
             autoApprove,
+            notificationSound: notificationSound !== false,
+            soundEffects: soundEffects !== false,
             showTps: showFlag('showTps'),
             showUsage: showFlag('showUsage'),
             showQuota: showFlag('showQuota'),
@@ -1370,6 +1410,12 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         }
         if (typeof msg.autoApprove === 'boolean' && msg.autoApprove !== autoApprove) {
             await setAutoApprove(msg.autoApprove);
+        }
+        if (typeof msg.notificationSound === 'boolean' && msg.notificationSound !== (notificationSound !== false)) {
+            await setSoundSetting('notificationSound', msg.notificationSound);
+        }
+        if (typeof msg.soundEffects === 'boolean' && msg.soundEffects !== (soundEffects !== false)) {
+            await setSoundSetting('soundEffects', msg.soundEffects);
         }
         const upd = async (key: string, val: any) => {
             try {
@@ -1637,6 +1683,7 @@ const PANEL_HTML = `<!doctype html>
   <button data-tab="display">展示</button>
   <button data-tab="permission">权限</button>
   <button data-tab="usage">用量</button>
+  <button data-tab="sound">声音</button>
 </nav>
 <main>
   <div class="err" id="err" style="display:none"></div>
@@ -1688,6 +1735,14 @@ const PANEL_HTML = `<!doctype html>
       <div id="usage"></div>
     </section>
   </div>
+
+  <div class="pane" id="pane-sound" style="display:none">
+    <section id="sec-sound">
+      <h2>声音</h2>
+      <div class="list" id="soundItems"></div>
+      <p class="hint">通知提示音：通知出现时播放提示音（general.notificationSound）；声音效果：对话/操作音效（chat.soundEffects.enabled）</p>
+    </section>
+  </div>
 </main>
 <footer>
   <span class="spacer"></span>
@@ -1697,17 +1752,22 @@ const PANEL_HTML = `<!doctype html>
 <script>
 (function () {
   var state = null;
-  var TAB_IDS = ['quota', 'display', 'permission', 'usage'];
+  var TAB_IDS = ['quota', 'display', 'permission', 'usage', 'sound'];
   var SHOW_KEYS = [
     { key: 'showTps', name: 'TPS' },
     { key: 'showUsage', name: '用量' },
     { key: 'showQuota', name: '额度' },
     { key: 'showPermission', name: '权限' }
   ];
+  var SOUND_KEYS = [
+    { key: 'notificationSound', name: '通知提示音' },
+    { key: 'soundEffects', name: '声音效果' }
+  ];
   var draft = {
     providers: {}, providerWindows: {}, layout: 'v1', autoApprove: null,
     showTps: true, showUsage: true, showQuota: true, showPermission: true,
-    barProviders: {}, decimals: 1, costDecimals: 4, tab: 'quota'
+    barProviders: {}, decimals: 1, costDecimals: 4, tab: 'quota',
+    notificationSound: true, soundEffects: true
   };
   function byId(id) { return document.getElementById(id); }
   function post(m) { try { alma.postMessage(m); } catch (e) {} }
@@ -1818,6 +1878,11 @@ const PANEL_HTML = `<!doctype html>
     var sl = byId('showItems'); sl.replaceChildren();
     SHOW_KEYS.forEach(function (sk) {
       sl.appendChild(row({ name: sk.name }, !!draft[sk.key], function (on) { draft[sk.key] = on; }));
+    });
+
+    var so = byId('soundItems'); so.replaceChildren();
+    SOUND_KEYS.forEach(function (sk) {
+      so.appendChild(row({ name: sk.name }, !!draft[sk.key], function (on) { draft[sk.key] = on; }));
     });
 
     var bl = byId('barProviders'); bl.replaceChildren();
@@ -1937,6 +2002,7 @@ const PANEL_HTML = `<!doctype html>
     });
     post({
       type: 'save', providers: ps, providerWindows: pw, layout: draft.layout, autoApprove: draft.autoApprove,
+      notificationSound: !!draft.notificationSound, soundEffects: !!draft.soundEffects,
       showTps: !!draft.showTps, showUsage: !!draft.showUsage, showQuota: !!draft.showQuota, showPermission: !!draft.showPermission,
       barProviders: (state.providers || []).filter(function (it) { return !!draft.barProviders[it.name]; }).map(function (it) { return it.name; }),
       decimals: Number(draft.decimals), costDecimals: Number(draft.costDecimals)
@@ -1969,6 +2035,8 @@ const PANEL_HTML = `<!doctype html>
     });
     draft.layout = msg.layout || 'v1';
     draft.autoApprove = msg.autoApprove;
+    draft.notificationSound = msg.notificationSound !== false;
+    draft.soundEffects = msg.soundEffects !== false;
     draft.showTps = msg.showTps !== false;
     draft.showUsage = msg.showUsage !== false;
     draft.showQuota = msg.showQuota !== false;
